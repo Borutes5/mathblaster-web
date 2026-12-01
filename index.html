@@ -36,7 +36,10 @@
   #tune-reset, #reset-hits { font:600 12px ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
     border:1px solid rgba(160,200,255,.4); border-radius:6px; padding:6px 10px; touch-action:manipulation; }
   #reset-hits { display:block; width:100%; margin-top:6px; }
-  #audio-state { margin-top:6px; font:600 11px/1.3 ui-monospace, Menlo, monospace; color:rgba(207,230,255,.8); }
+  #audio-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  #audio-state, #audio-result { margin:0; font:600 11px/1.3 ui-monospace, Menlo, monospace; color:rgba(207,230,255,.85); }
+  #test-sound { font:700 11px ui-monospace, Menlo, monospace; color:#061018; background:#d7fff0;
+    border:0; border-radius:6px; padding:5px 8px; touch-action:manipulation; }
   #safe-bottom { position:fixed; left:0; bottom:0; width:0; height:env(safe-area-inset-bottom); pointer-events:none; visibility:hidden; }
   #banner { position:fixed; left:50%; top:46%; transform:translate(-50%,-50%); z-index:6;
     max-width:min(320px, calc(100vw - 32px)); text-align:center;
@@ -65,7 +68,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.19</div>
+<div id="hud">v0.20</div>
 <div id="actions">
   <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel">TUNE</button>
   <button id="toggle" type="button">FPS</button>
@@ -89,8 +92,8 @@
   <label>HP ramp <output id="out-hpramp">0.12</output>
     <input id="in-hpramp" type="range" min="0" max="0.30" step="0.02" value="0.12">
   </label>
-  <label>Hits to break <output id="out-phits">20</output>
-    <input id="in-phits" type="range" min="5" max="40" step="1" value="20">
+  <label>Hits to break <output id="out-phits">15</output>
+    <input id="in-phits" type="range" min="5" max="40" step="1" value="15">
   </label>
   <label>-1 weight <output id="out-wneg">35</output>
     <input id="in-wneg" type="range" min="0" max="100" step="1" value="35">
@@ -137,7 +140,11 @@
     <input id="in-slevel" type="range" min="1" max="3" step="1" value="1">
   </label>
   <button id="reset-hits" type="button">Reset hits</button>
-  <div id="audio-state">Audio: none</div>
+  <div id="audio-row">
+    <div id="audio-state">Audio: none</div>
+    <button id="test-sound" type="button">Test Sound</button>
+    <div id="audio-result"></div>
+  </div>
 </div>
 <div id="safe-bottom" aria-hidden="true"></div>
 <div id="banner" hidden></div>

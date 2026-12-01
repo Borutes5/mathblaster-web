@@ -570,7 +570,7 @@ function clearPops() {
 }
 
 // Glass upgrade panel. No frame, no hit counter: the label is the operation, cracks show damage.
-const PANEL_HITS_DEFAULT = 20;
+const PANEL_HITS_DEFAULT = 15;
 const PANEL_OPS = [
   { id: '-1', text: '-1', good: false },
   { id: 'div2', text: '÷2', good: false },
@@ -743,14 +743,15 @@ const barrierCrackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15),
 barrierCrackMesh.position.set(0, 0.02, 0.86);
 barrierGroup.add(barrierCrackMesh);
 const prizeCanvas = document.createElement('canvas');
-prizeCanvas.width = 256; prizeCanvas.height = 128;
+prizeCanvas.width = 512; prizeCanvas.height = 256;
 const prizeCtx = prizeCanvas.getContext('2d');
 prizeCtx.textAlign = 'center'; prizeCtx.textBaseline = 'middle';
 const prizeTex = new THREE.CanvasTexture(prizeCanvas);
 prizeTex.colorSpace = THREE.SRGBColorSpace;
-const prizeBadge = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.6),
-  new THREE.MeshBasicMaterial({ map: prizeTex, transparent: true, depthWrite: false }));
-prizeBadge.position.set(0, 1.95, 0);
+const prizeBadge = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2),
+  new THREE.MeshBasicMaterial({ map: prizeTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+prizeBadge.position.set(0, 2.45, 0);
+prizeBadge.renderOrder = 5;
 barrierGroup.add(prizeBadge);
 barrierGroup.visible = false;
 barrierGroup.position.set(LANE_RIGHT, 0.92, -BARRIER_Z);
@@ -820,13 +821,32 @@ function paintBarrierCracks(stage) {
 }
 function paintPrize(type) {
   const g = prizeCtx;
-  g.clearRect(0, 0, 256, 128);
-  g.font = '900 96px system-ui, -apple-system, Helvetica, Arial, sans-serif';
-  g.lineWidth = 14;
-  g.strokeStyle = '#062010';
-  g.fillStyle = '#e9ffe4';
-  g.strokeText(type.text, 128, 72);
-  g.fillText(type.text, 128, 72);
+  const w = 512, h = 256;
+  g.clearRect(0, 0, w, h);
+  g.save();
+  g.shadowColor = '#ffbf3a';
+  g.shadowBlur = 28;
+  g.fillStyle = 'rgba(28, 16, 4, 0.92)';
+  const x = 28, y = 46, pw = 456, ph = 164, r = 52;
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + pw, y, x + pw, y + ph, r);
+  g.arcTo(x + pw, y + ph, x, y + ph, r);
+  g.arcTo(x, y + ph, x, y, r);
+  g.arcTo(x, y, x + pw, y, r);
+  g.closePath();
+  g.fill();
+  g.shadowBlur = 0;
+  g.lineWidth = 12;
+  g.strokeStyle = '#ffd56a';
+  g.stroke();
+  g.restore();
+  g.font = '900 168px system-ui, -apple-system, Helvetica, Arial, sans-serif';
+  g.lineWidth = 22;
+  g.strokeStyle = '#140c04';
+  g.fillStyle = '#fff6c8';
+  g.strokeText(type.text, w / 2, h / 2 + 10);
+  g.fillText(type.text, w / 2, h / 2 + 10);
   prizeTex.needsUpdate = true;
 }
 function layoutLanes() {
@@ -1233,7 +1253,7 @@ function breakBarrier() {
   playThud();
   previewRing.visible = false;
   if (juice) shake = Math.min(0.18, Math.max(shake, 0.14));
-  showLevelToast('BARRIER BROKEN!');
+  showLevelToast(barrierPrize && barrierPrize.text ? 'BOOM! ' + barrierPrize.text : 'BOOM!');
   shock.visible = true;
   shock.position.set(0, 1.2, -26);
   shockLife = 0.35;
@@ -1471,8 +1491,8 @@ function updateV09(dt) {
     const s = 1 + (0.025 + heat * 0.05) * pulse;
     barrierBody.scale.set(s, s * 1.12, s);
     sparkMat.opacity = 0.4 + 0.6 * Math.abs(Math.sin(animT * (16 + heat * 22)));
-    prizeBadge.rotation.y += dt * 1.5;
-    prizeBadge.position.y = 1.95 + Math.sin(animT * 2.1) * 0.08;
+    prizeBadge.position.y = 2.45 + Math.sin(animT * 2.1) * 0.1;
+    prizeBadge.lookAt(camera.position);
     if (ratio < 0.3) {
       previewRing.visible = true;
       const u = 0.55 + 0.45 * Math.sin(animT * 3.4);
@@ -1600,17 +1620,33 @@ let popVol = 1, chimeVol = 1;
 // Synthesised pops. No sample files. The context stays suspended until the first tap (iOS).
 let audioCtx = null;
 let masterBus = null;
-let audioVoices = 0;
 let popQueueTime = 0;
 let silentBuf = null;
 let chimeNoise = null;
 const puffNoise = [null, null, null];
 let chimeAt = 0;
 const audioStateEl = document.getElementById('audio-state');
+const audioResultEl = document.getElementById('audio-result');
+let lastAudioError = '';
+function noteAudioError(err) {
+  const name = err && err.name ? err.name : 'Error';
+  const msg = err && err.message ? err.message : String(err || 'audio error');
+  lastAudioError = (name + ': ' + msg).slice(0, 180);
+  if (audioResultEl) audioResultEl.textContent = lastAudioError;
+}
+function noteAudioOk() {
+  lastAudioError = '';
+  if (audioResultEl) audioResultEl.textContent = 'OK';
+}
 function paintAudioState() {
   if (!audioStateEl) return;
   const st = !audioCtx ? 'none' : (audioCtx.state || 'unknown');
   audioStateEl.textContent = 'Audio: ' + st;
+}
+function audibleVol(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 1;
+  return n > 0 ? n : 0;
 }
 function ensureBus() {
   if (masterBus || !audioCtx) return;
@@ -1644,25 +1680,33 @@ function playSilence() {
 }
 function unlockAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) { paintAudioState(); return; }
+  if (!AC) { paintAudioState(); return Promise.resolve(); }
+  let resumeP = Promise.resolve();
   try {
     if (!audioCtx) {
       audioCtx = new AC();
       audioCtx.addEventListener('statechange', () => {
         paintAudioState();
         const st = audioCtx.state;
-        if (st === 'suspended' || st === 'interrupted') audioCtx.resume().catch(() => {});
+        if (st === 'suspended' || st === 'interrupted') {
+          const again = audioCtx.resume();
+          if (again && again.then) again.then(() => playSilence()).catch((err) => noteAudioError(err));
+        }
       });
     }
     ensureBus();
     const st = audioCtx.state;
     if (st === 'suspended' || st === 'interrupted') {
       const pending = audioCtx.resume();
-      if (pending && pending.catch) pending.catch(() => {});
+      if (pending && pending.then) resumeP = pending;
     }
     playSilence();
-  } catch (_) {}
+  } catch (err) { noteAudioError(err); }
   paintAudioState();
+  return resumeP.then(() => {
+    playSilence();
+    paintAudioState();
+  }).catch((err) => { noteAudioError(err); paintAudioState(); });
 }
 function noiseBuffer(dur, power) {
   const rate = audioCtx.sampleRate || 44100;
@@ -1672,11 +1716,52 @@ function noiseBuffer(dur, power) {
   for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, power);
   return buf;
 }
+const voiceUntil = [];
+function reserveVoice(until) {
+  const now = audioCtx.currentTime;
+  let live = 0;
+  if (voiceUntil.length > 24) {
+    const kept = [];
+    for (let i = 0; i < voiceUntil.length; i++) if (voiceUntil[i] > now) kept.push(voiceUntil[i]);
+    voiceUntil.length = 0;
+    for (let i = 0; i < kept.length; i++) voiceUntil.push(kept[i]);
+    live = voiceUntil.length;
+  } else {
+    for (let i = 0; i < voiceUntil.length; i++) if (voiceUntil[i] > now) live++;
+  }
+  if (live >= 8) return false;
+  voiceUntil.push(until);
+  return true;
+}
+function futureTime(t, minAhead) {
+  const now = audioCtx.currentTime;
+  const ahead = minAhead > 0 ? minAhead : 0.001;
+  return Math.max(Number.isFinite(t) ? t : now, now + ahead);
+}
+function safeExp(param, value, time) {
+  const v = value > 0.0001 ? value : 0.0001;
+  param.exponentialRampToValueAtTime(v, futureTime(time, 0.001));
+}
 function rampGain(param, t, peak, attack, end) {
-  if (!(peak > 0.0001)) { param.setValueAtTime(0, t); return; }
-  param.setValueAtTime(0.0001, t);
-  param.exponentialRampToValueAtTime(peak, t + attack);
-  param.exponentialRampToValueAtTime(0.0001, t + end);
+  const t0 = futureTime(t, 0);
+  const up = Math.max(attack > 0 ? attack : 0, 0.005);
+  const dn = Math.max(end > up ? end : up + 0.02, up + 0.02);
+  if (!(peak > 0.0001)) {
+    try { param.setValueAtTime(0, t0); } catch (err) { noteAudioError(err); }
+    return;
+  }
+  try {
+    param.setValueAtTime(0.0001, t0);
+    param.exponentialRampToValueAtTime(peak, t0 + up);
+    param.exponentialRampToValueAtTime(0.0001, t0 + dn);
+  } catch (err) {
+    noteAudioError(err);
+    try {
+      param.cancelScheduledValues(t0);
+      param.setValueAtTime(peak, t0);
+      param.linearRampToValueAtTime(0.0001, t0 + dn);
+    } catch (err2) { noteAudioError(err2); }
+  }
 }
 const BLOOP = [
   { f0: 700, f1: 250, dur: 0.12, peak: 0.42, puff: 0.10, puffPeak: 0.11 },
@@ -1685,128 +1770,138 @@ const BLOOP = [
 ];
 let popStreak = 0;
 let lastPopAt = -10;
+function audioReady() {
+  return !!(soundOn && audioCtx && masterBus && audioCtx.state === 'running');
+}
 function playPop(tier) {
-  if (!soundOn || !audioCtx || !masterBus || audioCtx.state !== 'running') return;
-  if (audioVoices >= 8) return;
-  const now = audioCtx.currentTime;
-  const t = Math.max(now, popQueueTime);
-  if (t - now > 0.1) return;
-  popQueueTime = t + 0.028;
-  const gap = now - lastPopAt;
-  if (gap > 0.4) popStreak = 0;
-  else if (gap <= 0.35) popStreak = Math.min(17, popStreak + 1);
-  lastPopAt = now;
-  const spec = BLOOP[tier] || BLOOP[0];
-  const pitch = 0.9 + Math.random() * 0.2 + Math.min(0.25, popStreak * 0.015);
-  if (!puffNoise[tier]) puffNoise[tier] = noiseBuffer(spec.puff, 1.2);
-  audioVoices++;
-  const osc = audioCtx.createOscillator();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(spec.f0 * pitch, t);
-  osc.frequency.exponentialRampToValueAtTime(spec.f1 * pitch, t + spec.dur);
-  const oGain = audioCtx.createGain();
-  rampGain(oGain.gain, t, spec.peak * popVol, 0.008, spec.dur);
-  osc.connect(oGain);
-  oGain.connect(masterBus);
-  osc.start(t);
-  osc.stop(t + spec.dur + 0.02);
-  const src = audioCtx.createBufferSource();
-  src.buffer = puffNoise[tier];
-  const lp = audioCtx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.setValueAtTime(1200 * pitch, t);
-  lp.Q.setValueAtTime(0.707, t);
-  const nGain = audioCtx.createGain();
-  rampGain(nGain.gain, t, spec.puffPeak * popVol, 0.006, spec.puff);
-  src.connect(lp);
-  lp.connect(nGain);
-  nGain.connect(masterBus);
-  src.start(t);
-  src.stop(t + spec.puff + 0.02);
-  osc.onended = () => { audioVoices = Math.max(0, audioVoices - 1); };
+  try {
+    if (!audioReady()) return false;
+    const now = audioCtx.currentTime;
+    const t = Math.max(now, popQueueTime);
+    if (t - now > 0.1) return false;
+    const idx = BLOOP[tier] ? tier : 0;
+    const spec = BLOOP[idx];
+    if (!reserveVoice(t + spec.dur + 0.05)) return false;
+    popQueueTime = t + 0.028;
+    const gap = now - lastPopAt;
+    if (gap > 0.4) popStreak = 0;
+    else if (gap <= 0.35) popStreak = Math.min(17, popStreak + 1);
+    lastPopAt = now;
+    const pitch = 0.9 + Math.random() * 0.2 + Math.min(0.25, popStreak * 0.015);
+    const vol = audibleVol(popVol);
+    if (!puffNoise[idx]) puffNoise[idx] = noiseBuffer(spec.puff, 1.2);
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(Math.max(1, spec.f0 * pitch), futureTime(t, 0));
+    safeExp(osc.frequency, spec.f1 * pitch, t + spec.dur);
+    const oGain = audioCtx.createGain();
+    rampGain(oGain.gain, t, spec.peak * vol, 0.008, spec.dur);
+    osc.connect(oGain);
+    oGain.connect(masterBus);
+    const startAt = futureTime(t, 0);
+    osc.start(startAt);
+    osc.stop(startAt + spec.dur + 0.02);
+    const src = audioCtx.createBufferSource();
+    src.buffer = puffNoise[idx];
+    const lp = audioCtx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(Math.max(1, 1200 * pitch), startAt);
+    lp.Q.setValueAtTime(0.707, startAt);
+    const nGain = audioCtx.createGain();
+    rampGain(nGain.gain, t, spec.puffPeak * vol, 0.006, spec.puff);
+    src.connect(lp);
+    lp.connect(nGain);
+    nGain.connect(masterBus);
+    src.start(startAt);
+    src.stop(startAt + spec.puff + 0.02);
+    return true;
+  } catch (err) {
+    noteAudioError(err);
+    return false;
+  }
 }
 function playLevelChime(up) {
-  if (!soundOn || !audioCtx || !masterBus || audioCtx.state !== 'running') return;
-  const now = audioCtx.currentTime;
-  const osc = audioCtx.createOscillator();
-  const harm = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
-  const harmGain = audioCtx.createGain();
-  if (up) {
-    osc.type = 'sine';
-    harm.type = 'sine';
-    osc.frequency.setValueAtTime(523, now);
-    osc.frequency.exponentialRampToValueAtTime(1046, now + 0.16);
-    harm.frequency.setValueAtTime(784, now);
-    harm.frequency.exponentialRampToValueAtTime(1568, now + 0.16);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.28, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-    harmGain.gain.setValueAtTime(0.0001, now);
-    harmGain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
-    harmGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-  } else {
-    osc.type = 'triangle';
-    harm.type = 'sine';
-    osc.frequency.setValueAtTime(240, now);
-    osc.frequency.exponentialRampToValueAtTime(110, now + 0.14);
-    harm.frequency.setValueAtTime(180, now);
-    harm.frequency.exponentialRampToValueAtTime(90, now + 0.14);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
-    harmGain.gain.setValueAtTime(0.0001, now);
-    harmGain.gain.exponentialRampToValueAtTime(0.06, now + 0.012);
-    harmGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
-  }
-  osc.connect(gain);
-  harm.connect(harmGain);
-  gain.connect(masterBus);
-  harmGain.connect(masterBus);
-  osc.start(now);
-  harm.start(now);
-  osc.stop(now + (up ? 0.24 : 0.18));
-  harm.stop(now + (up ? 0.24 : 0.18));
+  try {
+    if (!audioReady()) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const harm = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const harmGain = audioCtx.createGain();
+    if (up) {
+      osc.type = 'sine';
+      harm.type = 'sine';
+      osc.frequency.setValueAtTime(523, futureTime(now, 0));
+      safeExp(osc.frequency, 1046, now + 0.16);
+      harm.frequency.setValueAtTime(784, futureTime(now, 0));
+      safeExp(harm.frequency, 1568, now + 0.16);
+      rampGain(gain.gain, now, 0.28, 0.02, 0.22);
+      rampGain(harmGain.gain, now, 0.12, 0.02, 0.22);
+    } else {
+      osc.type = 'triangle';
+      harm.type = 'sine';
+      osc.frequency.setValueAtTime(240, futureTime(now, 0));
+      safeExp(osc.frequency, 110, now + 0.14);
+      harm.frequency.setValueAtTime(180, futureTime(now, 0));
+      safeExp(harm.frequency, 90, now + 0.14);
+      rampGain(gain.gain, now, 0.16, 0.012, 0.16);
+      rampGain(harmGain.gain, now, 0.06, 0.012, 0.16);
+    }
+    osc.connect(gain);
+    harm.connect(harmGain);
+    gain.connect(masterBus);
+    harmGain.connect(masterBus);
+    const startAt = futureTime(now, 0);
+    osc.start(startAt);
+    harm.start(startAt);
+    const stopAt = startAt + (up ? 0.24 : 0.18);
+    osc.stop(stopAt);
+    harm.stop(stopAt);
+  } catch (err) { noteAudioError(err); }
 }
 function playBossChime() {
-  if (!soundOn || !audioCtx || !masterBus || audioCtx.state !== 'running') return;
-  if (audioVoices >= 8) return;
-  const now = audioCtx.currentTime;
-  audioVoices++;
-  const notes = [523, 659, 784];
-  let lead = null;
-  for (let i = 0; i < notes.length; i++) {
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    const t = now + i * 0.07;
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(notes[i], t);
-    osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.02, t + 0.16);
-    rampGain(gain.gain, t, 0.22, 0.012, 0.18);
-    osc.connect(gain);
-    gain.connect(masterBus);
-    osc.start(t);
-    osc.stop(t + 0.2);
-    if (i === notes.length - 1) lead = osc;
-  }
-  lead.onended = () => { audioVoices = Math.max(0, audioVoices - 1); };
+  try {
+    if (!audioReady()) return;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.42)) return;
+    const notes = [523, 659, 784];
+    for (let i = 0; i < notes.length; i++) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const t = now + i * 0.07;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], futureTime(t, 0));
+      safeExp(osc.frequency, notes[i] * 1.02, t + 0.16);
+      rampGain(gain.gain, t, 0.22, 0.012, 0.18);
+      osc.connect(gain);
+      gain.connect(masterBus);
+      const startAt = futureTime(t, 0);
+      osc.start(startAt);
+      osc.stop(startAt + 0.2);
+    }
+  } catch (err) { noteAudioError(err); }
 }
 function playThud() {
-  if (!soundOn || !audioCtx || !masterBus || audioCtx.state !== 'running') return;
-  if (audioVoices >= 8) return;
-  const now = audioCtx.currentTime;
-  audioVoices++;
-  const osc = audioCtx.createOscillator();
-  const gain = audioCtx.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(150, now);
-  osc.frequency.exponentialRampToValueAtTime(72, now + 0.1);
-  rampGain(gain.gain, now, 0.16, 0.008, 0.12);
-  osc.connect(gain);
-  gain.connect(masterBus);
-  osc.start(now);
-  osc.stop(now + 0.14);
-  osc.onended = () => { audioVoices = Math.max(0, audioVoices - 1); };
+  try {
+    if (!audioReady()) return false;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.16)) return false;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, futureTime(now, 0));
+    safeExp(osc.frequency, 72, now + 0.1);
+    rampGain(gain.gain, now, 0.16, 0.008, 0.12);
+    osc.connect(gain);
+    gain.connect(masterBus);
+    const startAt = futureTime(now, 0);
+    osc.start(startAt);
+    osc.stop(startAt + 0.14);
+    return true;
+  } catch (err) {
+    noteAudioError(err);
+    return false;
+  }
 }
 const CHIME_PARTIALS = [
   { f: 523, peak: 0.090, decay: 0.45 },
@@ -1814,55 +1909,89 @@ const CHIME_PARTIALS = [
   { f: 1443, peak: 0.020, decay: 0.28 },
 ];
 function playGlass() {
-  if (!soundOn || !audioCtx || !masterBus || audioCtx.state !== 'running') return;
-  if (audioVoices >= 8) return;
-  const now = audioCtx.currentTime;
-  if (now < chimeAt) return;
-  chimeAt = now + 0.4;
-  if (!chimeNoise) chimeNoise = noiseBuffer(0.08, 1.8);
-  audioVoices++;
-  const src = audioCtx.createBufferSource();
-  src.buffer = chimeNoise;
-  const bp = audioCtx.createBiquadFilter();
-  bp.type = 'bandpass';
-  bp.frequency.setValueAtTime(1500, now);
-  bp.Q.setValueAtTime(0.8, now);
-  const lp = audioCtx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.setValueAtTime(2200, now);
-  lp.Q.setValueAtTime(0.707, now);
-  const nGain = audioCtx.createGain();
-  rampGain(nGain.gain, now, 0.028 * chimeVol, 0.010, 0.08);
-  src.connect(bp);
-  bp.connect(lp);
-  lp.connect(nGain);
-  nGain.connect(masterBus);
-  src.start(now);
-  src.stop(now + 0.10);
-  let lead = null;
-  for (let i = 0; i < CHIME_PARTIALS.length; i++) {
-    const p = CHIME_PARTIALS[i];
-    const osc = audioCtx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(p.f, now);
-    osc.frequency.exponentialRampToValueAtTime(p.f * 0.97, now + p.decay);
-    const gain = audioCtx.createGain();
-    rampGain(gain.gain, now, p.peak * chimeVol, 0.006, p.decay);
-    osc.connect(gain);
-    gain.connect(masterBus);
-    osc.start(now);
-    const stopAt = i === 0 ? 0.50 : p.decay + 0.02;
-    osc.stop(now + stopAt);
-    if (i === 0) lead = osc;
+  try {
+    if (!audioReady()) return false;
+    const now = audioCtx.currentTime;
+    if (now < chimeAt) return false;
+    if (!reserveVoice(now + 0.52)) return false;
+    chimeAt = now + 0.4;
+    const vol = audibleVol(chimeVol);
+    if (!chimeNoise) chimeNoise = noiseBuffer(0.08, 1.8);
+    const src = audioCtx.createBufferSource();
+    src.buffer = chimeNoise;
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1500, futureTime(now, 0));
+    bp.Q.setValueAtTime(0.8, futureTime(now, 0));
+    const lp = audioCtx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2200, futureTime(now, 0));
+    lp.Q.setValueAtTime(0.707, futureTime(now, 0));
+    const nGain = audioCtx.createGain();
+    rampGain(nGain.gain, now, 0.028 * vol, 0.010, 0.08);
+    src.connect(bp);
+    bp.connect(lp);
+    lp.connect(nGain);
+    nGain.connect(masterBus);
+    const startAt = futureTime(now, 0);
+    src.start(startAt);
+    src.stop(startAt + 0.10);
+    for (let i = 0; i < CHIME_PARTIALS.length; i++) {
+      const p = CHIME_PARTIALS[i];
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(p.f, startAt);
+      safeExp(osc.frequency, p.f * 0.97, now + p.decay);
+      const gain = audioCtx.createGain();
+      rampGain(gain.gain, now, p.peak * vol, 0.006, p.decay);
+      osc.connect(gain);
+      gain.connect(masterBus);
+      osc.start(startAt);
+      const stopAt = i === 0 ? 0.50 : p.decay + 0.02;
+      osc.stop(startAt + stopAt);
+    }
+    return true;
+  } catch (err) {
+    noteAudioError(err);
+    return false;
   }
-  lead.onended = () => { audioVoices = Math.max(0, audioVoices - 1); };
+}
+let testSoundAt = 0;
+function testSound() {
+  const stamp = performance.now();
+  if (stamp - testSoundAt < 280) return;
+  testSoundAt = stamp;
+  const finish = () => {
+    const keepPop = popVol;
+    const keepChime = chimeVol;
+    if (!(audibleVol(popVol) > 0)) popVol = 1;
+    if (!(audibleVol(chimeVol) > 0)) chimeVol = 1;
+    chimeAt = 0;
+    const bloop = playPop(1);
+    const chime = playGlass();
+    popVol = keepPop;
+    chimeVol = keepChime;
+    paintAudioState();
+    if (lastAudioError) return;
+    if (audioCtx && audioCtx.state === 'running' && bloop && chime) noteAudioOk();
+    else if (audioResultEl) audioResultEl.textContent = 'Audio: ' + (audioCtx ? audioCtx.state : 'none');
+  };
+  const pending = unlockAudio();
+  if (pending && pending.then) pending.then(finish).catch((err) => noteAudioError(err));
+  else finish();
 }
 function onAudioGesture() { unlockAudio(); }
-document.addEventListener('pointerup', onAudioGesture, true);
-document.addEventListener('touchend', onAudioGesture, true);
+for (const ev of ['touchstart', 'pointerdown', 'pointerup', 'touchend']) {
+  document.addEventListener(ev, onAudioGesture, true);
+}
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') unlockAudio();
 });
+const testSoundBtn = document.getElementById('test-sound');
+if (testSoundBtn) {
+  testSoundBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); testSound(); });
+  testSoundBtn.addEventListener('click', (e) => { e.stopPropagation(); testSound(); });
+}
 paintAudioState();
 function labelTexture(text) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 256;
@@ -2543,7 +2672,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.19\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.20\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  foes ${foesAlive}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {

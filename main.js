@@ -928,6 +928,7 @@ let speedRamp = 0.10;
 
 let shooters = 1, cannonLevel = 1, startLevel = 1, cannonFlash = 0;
 let shooterHp = 100, wave = 1, waveWait = 0, gameOver = false, hpFlash = 0, foesAlive = 0;
+let started = false;
 let hpRamp = 0.12, bossWaves = true, juice = true;
 let popped = 0, bestWave = 0;
 const BEST_KEY = 'mathblaster-best-wave';
@@ -1474,7 +1475,7 @@ function updateV09(dt) {
   animT += dt;
   updateShards(dt);
   updatePops(dt);
-  if (!v09On) return;
+  if (!v09On || !started) return;
   tickBalloonPops(dt);
   if (!gameOver) {
     updateEnemyFire(dt);
@@ -1560,6 +1561,41 @@ againBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
 againBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   restartV09();
+});
+function paintStartCard() {
+  const row = document.getElementById('start-best');
+  const num = document.getElementById('start-best-n');
+  if (!row) return;
+  if (bestWave > 0) {
+    row.hidden = false;
+    if (num) num.textContent = String(bestWave);
+  } else row.hidden = true;
+}
+function beginGame() {
+  if (started) return;
+  started = true;
+  const overlay = document.getElementById('start');
+  if (overlay) overlay.hidden = true;
+  const hintEl = document.getElementById('hint');
+  if (hintEl) hintEl.hidden = false;
+  unlockAudio();
+  if (v09On) restartV09();
+  else paintHud();
+}
+paintStartCard();
+const startBtn = document.getElementById('start-play');
+if (startBtn) {
+  startBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+  startBtn.addEventListener('pointerup', (e) => { e.stopPropagation(); beginGame(); });
+  startBtn.addEventListener('click', (e) => { e.stopPropagation(); beginGame(); });
+}
+document.addEventListener('keydown', (e) => {
+  if (started) return;
+  if (e.key !== ' ' && e.key !== 'Enter') return;
+  const t = e.target;
+  if (t && t.closest && t.closest('#tune-panel, #actions')) return;
+  e.preventDefault();
+  beginGame();
 });
 const levelToast = document.getElementById('level-toast');
 let toastLeft = 0;
@@ -2198,7 +2234,7 @@ canvas.addEventListener('lostpointercapture', endPointer);
 function eventInTuneUi(e) {
   const n = e.target;
   const el = n && n.nodeType === 1 ? n : n && n.parentElement;
-  return !!(el && el.closest && el.closest('#actions, #tune-panel, #banner, #gameover'));
+  return !!(el && el.closest && el.closest('#actions, #tune-panel, #banner, #gameover, #start'));
 }
 const block = (e) => {
   if (e.type.startsWith('touch') && eventInTuneUi(e)) return;
@@ -2406,7 +2442,7 @@ applyM2();
 if (v09On) {
   wall.visible = false;
   hitLabel.visible = false;
-  spawnWave();
+  layoutLanes();
 } else { wall.visible = true; hitLabel.visible = true; }
 if (markerOn) placeMarker();
 tuneBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
@@ -2511,7 +2547,7 @@ inLane.addEventListener('change', () => {
   laneMode = inLane.checked;
   layoutLanes();
   persistTune();
-  if (v09On && !gameOver && waveWait <= 0) spawnWave();
+  if (started && v09On && !gameOver && waveWait <= 0) spawnWave();
   else paintHud();
 });
 inBhp.addEventListener('input', () => {
@@ -2527,7 +2563,7 @@ inHorde.addEventListener('input', () => {
   hordeDensity = v;
   outHorde.textContent = v.toFixed(1);
   persistTune();
-  if (laneMode && v09On && !gameOver && waveWait <= 0) spawnWave();
+  if (started && laneMode && v09On && !gameOver && waveWait <= 0) spawnWave();
 });
 inEshot.addEventListener('input', () => {
   const v = quantize(inEshot.value, 0, 25, 1);
@@ -2579,7 +2615,8 @@ inV09.addEventListener('change', () => {
   if (v09On) {
     shooterHp = 100; shooters = 1; cannonLevel = startLevel; wave = 1; hpFlash = 0;
     wall.visible = false; hitLabel.visible = false;
-    spawnWave();
+    if (started) spawnWave();
+    else clearEnemies();
   } else {
     clearEnemies();
     wall.visible = true; hitLabel.visible = true;
@@ -2631,8 +2668,12 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   syncTuneUi();
   fitCamera(window.innerWidth, window.innerHeight);
   applyM2();
-  if (v09On) restartV09();
-  else { clearEnemies(); wall.visible = true; hitLabel.visible = true; }
+  if (started && v09On) restartV09();
+  else {
+    clearEnemies();
+    if (v09On) { wall.visible = false; hitLabel.visible = false; layoutLanes(); }
+    else { wall.visible = true; hitLabel.visible = true; }
+  }
   paintHud();
   try { localStorage.removeItem(TUNE_KEY); } catch (_) {}
 });
@@ -2691,7 +2732,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.22\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.23\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  foes ${foesAlive}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {
@@ -2737,7 +2778,7 @@ function frame(now) {
   // Auto-fire (accumulator keeps exact 8/s regardless of frame rate)
   fireAcc += dt;
   const interval = 1 / CFG.fireRate;
-  const firing = !(v09On && gameOver);
+  const firing = started && !(v09On && gameOver);
   if (firing) {
     while (fireAcc >= interval) {
       fireAcc -= interval;

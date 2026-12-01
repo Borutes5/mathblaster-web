@@ -587,21 +587,69 @@ const labelCtx = labelCanvas.getContext('2d');
 labelCtx.textAlign = 'center'; labelCtx.textBaseline = 'middle';
 const labelTex = new THREE.CanvasTexture(labelCanvas);
 labelTex.colorSpace = THREE.SRGBColorSpace;
-const glassMat = new THREE.MeshBasicMaterial({ color: 0xd9f6ff, transparent: true, opacity: 0.35, depthWrite: false });
-const fresnelMat = new THREE.MeshBasicMaterial({ map: glassFresnelTexture(), transparent: true, opacity: 0.42, depthWrite: false });
-const crackMat = new THREE.MeshBasicMaterial({ map: crackTex, transparent: true, depthWrite: false });
-const labelMat = new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, depthWrite: false });
-const panel = new THREE.Group();
-const panelGlass = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.25, 0.1), glassMat);
-const panelFresnel = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 1.18), fresnelMat);
-panelFresnel.position.z = 0.055;
-const panelCracks = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.08), crackMat);
-panelCracks.position.z = 0.06;
-const panelLabel = new THREE.Mesh(new THREE.PlaneGeometry(2.37, 1.38), labelMat);
-panelLabel.position.z = 0.07;
-panel.add(panelGlass, panelFresnel, panelCracks, panelLabel);
-panel.visible = false;
-scene.add(panel);
+const glassFresnelMap = glassFresnelTexture();
+function makeGlassPanel() {
+  const crackC = document.createElement('canvas');
+  crackC.width = crackC.height = 256;
+  const crackG = crackC.getContext('2d');
+  const crackT = new THREE.CanvasTexture(crackC);
+  crackT.colorSpace = THREE.SRGBColorSpace;
+  const labelC = document.createElement('canvas');
+  labelC.width = 512; labelC.height = 256;
+  const labelG = labelC.getContext('2d');
+  labelG.textAlign = 'center'; labelG.textBaseline = 'middle';
+  const labelT = new THREE.CanvasTexture(labelC);
+  labelT.colorSpace = THREE.SRGBColorSpace;
+  const glass = new THREE.MeshBasicMaterial({ color: 0xd9f6ff, transparent: true, opacity: 0.35, depthWrite: false });
+  const fresnel = new THREE.MeshBasicMaterial({ map: glassFresnelMap, transparent: true, opacity: 0.42, depthWrite: false });
+  const cracks = new THREE.MeshBasicMaterial({ map: crackT, transparent: true, depthWrite: false });
+  const label = new THREE.MeshBasicMaterial({ map: labelT, transparent: true, depthWrite: false });
+  const group = new THREE.Group();
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.25, 0.1), glass);
+  const fr = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 1.18), fresnel);
+  fr.position.z = 0.055;
+  const cr = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.08), cracks);
+  cr.position.z = 0.06;
+  const lb = new THREE.Mesh(new THREE.PlaneGeometry(2.37, 1.38), label);
+  lb.position.z = 0.07;
+  group.add(slab, fr, cr, lb);
+  group.visible = false;
+  scene.add(group);
+  const slot = { group, glass, alive: false, x: 0, z: 20, hp: PANEL_HITS_DEFAULT, max: PANEL_HITS_DEFAULT, crack: 0, type: PANEL_OPS[2] };
+  slot.paintLabel = (text, good) => {
+    labelG.clearRect(0, 0, 512, 256);
+    labelG.font = '900 210px system-ui, -apple-system, Helvetica, Arial, sans-serif';
+    labelG.lineWidth = 26;
+    labelG.strokeStyle = '#061018';
+    labelG.fillStyle = good ? '#c8ffd8' : '#ffb4b4';
+    labelG.strokeText(text, 256, 140);
+    labelG.fillText(text, 256, 140);
+    labelT.needsUpdate = true;
+  };
+  slot.paintCracks = (stage) => {
+    crackG.clearRect(0, 0, 256, 256);
+    crackG.lineCap = 'round';
+    crackG.lineJoin = 'round';
+    crackG.strokeStyle = 'rgba(8, 16, 28, 0.95)';
+    crackG.lineWidth = 11;
+    const sets = [
+      [[36, 48], [150, 120], [70, 210]],
+      [[200, 36], [90, 150], [190, 220]],
+      [[24, 140], [230, 90], [120, 230]],
+    ];
+    for (let s = 0; s < stage && s < 3; s++) {
+      crackG.beginPath();
+      crackG.moveTo(sets[s][0][0], sets[s][0][1]);
+      for (let k = 1; k < sets[s].length; k++) crackG.lineTo(sets[s][k][0], sets[s][k][1]);
+      crackG.stroke();
+    }
+    crackT.needsUpdate = true;
+  };
+  return slot;
+}
+const PANEL_POOL = 5;
+const panels = [];
+for (let i = 0; i < PANEL_POOL; i++) panels.push(makeGlassPanel());
 const SHARDS = 6;
 const shardMeshes = [];
 const shardVX = new Float32Array(SHARDS), shardVY = new Float32Array(SHARDS), shardVZ = new Float32Array(SHARDS);
@@ -613,9 +661,160 @@ for (let i = 0; i < SHARDS; i++) {
   scene.add(m);
   shardMeshes.push(m);
 }
-let panelAlive = false, panelX = 0, panelZ = 20, panelHp = PANEL_HITS_DEFAULT, panelCrack = 0;
-let panelHits = PANEL_HITS_DEFAULT, panelMax = PANEL_HITS_DEFAULT;
-let panelType = PANEL_OPS[2];
+let panelHits = PANEL_HITS_DEFAULT;
+let laneMode = true;
+let barrierHP = 40;
+let barrierHp = 0, barrierMax = 0, barrierAlive = false, barrierWait = 0, barrierFlash = 0, barrierCrack = 0;
+const LANE_LEFT = -2.96, LANE_RIGHT = 2.96, LANE_DIV_L = -1.92, LANE_DIV_R = 1.92, BARRIER_Z = 22;
+const RAIL_GOOD = [
+  { id: '+1', text: '+1', good: true },
+  { id: '+2', text: '+2', good: true },
+  { id: 'x2', text: 'x2', good: true },
+];
+const RAIL_BAD = [
+  { id: '-1', text: '-1', good: false },
+  { id: '-2', text: '-2', good: false },
+  { id: 'div2', text: '÷2', good: false },
+];
+function makeDivider(x) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 43),
+    new THREE.MeshBasicMaterial({ color: 0x9fefff }));
+  m.position.set(x, 0.04, -20.5);
+  m.visible = false;
+  scene.add(m);
+  return m;
+}
+const divL = makeDivider(LANE_DIV_L);
+const divR = makeDivider(LANE_DIV_R);
+const barrierCanvas = document.createElement('canvas');
+barrierCanvas.width = barrierCanvas.height = 256;
+const barrierCtx = barrierCanvas.getContext('2d');
+barrierCtx.textAlign = 'center'; barrierCtx.textBaseline = 'middle';
+const barrierTex = new THREE.CanvasTexture(barrierCanvas);
+barrierTex.colorSpace = THREE.SRGBColorSpace;
+const barrierCrackCanvas = document.createElement('canvas');
+barrierCrackCanvas.width = barrierCrackCanvas.height = 256;
+const barrierCrackCtx = barrierCrackCanvas.getContext('2d');
+const barrierCrackTex = new THREE.CanvasTexture(barrierCrackCanvas);
+barrierCrackTex.colorSpace = THREE.SRGBColorSpace;
+const barrierMat = new THREE.MeshLambertMaterial({ color: 0xe6a23c });
+const barrierGroup = new THREE.Group();
+const barrierBody = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.7, 0.72), barrierMat);
+barrierGroup.add(barrierBody);
+barrierGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(barrierBody.geometry), new THREE.LineBasicMaterial({ color: 0xfff1c4 })));
+const barrierLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3),
+  new THREE.MeshBasicMaterial({ map: barrierTex, transparent: true, depthWrite: false }));
+barrierLabel.position.set(0, 0.1, 0.38);
+barrierGroup.add(barrierLabel);
+const barrierCrackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 2.3),
+  new THREE.MeshBasicMaterial({ map: barrierCrackTex, transparent: true, depthWrite: false }));
+barrierCrackMesh.position.set(0, 0, 0.39);
+barrierGroup.add(barrierCrackMesh);
+barrierGroup.visible = false;
+barrierGroup.position.set(LANE_RIGHT, 1.35, -BARRIER_Z);
+scene.add(barrierGroup);
+function shockRingTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(128, 128, 78, 128, 128, 122);
+  grd.addColorStop(0, 'rgba(255,220,120,0)');
+  grd.addColorStop(0.62, 'rgba(255,214,90,0.2)');
+  grd.addColorStop(0.8, 'rgba(150,246,255,0.95)');
+  grd.addColorStop(1, 'rgba(255,220,120,0)');
+  g.fillStyle = grd;
+  g.beginPath();
+  g.arc(128, 128, 124, 0, Math.PI * 2);
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const shock = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshBasicMaterial({ map: shockRingTexture(), transparent: true, depthWrite: false, opacity: 0, color: 0xfff6d0 }));
+shock.visible = false;
+shock.renderOrder = 4;
+scene.add(shock);
+let shockLife = 0;
+function paintBarrierFace() {
+  const g = barrierCtx;
+  g.clearRect(0, 0, 256, 256);
+  g.font = '900 112px system-ui, -apple-system, Helvetica, Arial, sans-serif';
+  g.lineWidth = 16;
+  g.strokeStyle = '#3a2408';
+  g.fillStyle = '#fff6df';
+  const label = String(Math.max(0, barrierHp));
+  g.strokeText(label, 128, 140);
+  g.fillText(label, 128, 140);
+  barrierTex.needsUpdate = true;
+}
+function paintBarrierCracks(stage) {
+  const g = barrierCrackCtx;
+  g.clearRect(0, 0, 256, 256);
+  g.strokeStyle = 'rgba(70, 32, 8, 0.9)';
+  g.lineWidth = 8;
+  g.lineCap = 'round';
+  const sets = [
+    [[40, 30], [180, 90], [60, 200]],
+    [[210, 24], [80, 140], [200, 230]],
+    [[20, 120], [230, 70], [120, 240]],
+  ];
+  for (let s = 0; s < stage && s < 3; s++) {
+    g.beginPath();
+    g.moveTo(sets[s][0][0], sets[s][0][1]);
+    for (let k = 1; k < sets[s].length; k++) g.lineTo(sets[s][k][0], sets[s][k][1]);
+    g.stroke();
+  }
+  barrierCrackTex.needsUpdate = true;
+}
+function layoutLanes() {
+  const on = laneMode && v09On;
+  divL.visible = on;
+  divR.visible = on;
+  if (!laneMode) {
+    barrierAlive = false;
+    barrierGroup.visible = false;
+  }
+}
+function armBarrier() {
+  barrierMax = scaledHp(barrierHP);
+  barrierHp = barrierMax;
+  barrierAlive = true;
+  barrierWait = 0;
+  barrierCrack = 0;
+  barrierFlash = 0.12;
+  barrierMat.color.setHex(0xe6a23c);
+  barrierGroup.visible = true;
+  barrierGroup.position.set(LANE_RIGHT, 1.35, -BARRIER_Z);
+  paintBarrierFace();
+  paintBarrierCracks(0);
+}
+function hideAllPanels() {
+  for (let i = 0; i < panels.length; i++) {
+    panels[i].alive = false;
+    panels[i].group.visible = false;
+  }
+}
+function placePanel(p, x, z, type) {
+  p.alive = true;
+  p.x = x;
+  p.z = z;
+  p.max = Math.max(1, panelHits);
+  p.hp = p.max;
+  p.crack = 0;
+  p.type = type;
+  p.group.visible = true;
+  p.group.scale.set(1, 1, 1);
+  p.glass.opacity = 0.35;
+  p.group.position.set(x, 0.9, -z);
+  p.paintLabel(type.text, type.good);
+  p.paintCracks(0);
+}
+function railType(slot, w) {
+  const bag = (slot % 2 === 0) ? RAIL_GOOD : RAIL_BAD;
+  const i = Math.min(bag.length - 1, Math.floor(hash01(w * 41 + slot * 17) * bag.length));
+  return bag[i];
+}
 let wNeg = 35, wDiv = 25, wPlus = 25, wMul = 15;
 let speedRamp = 0.10;
 
@@ -715,7 +914,9 @@ function paintCracks(stage) {
 function resolveCannons(level, count, op) {
   let n = count;
   if (op === '+1') n += 1;
+  else if (op === '+2') n += 2;
   else if (op === '-1') n -= 1;
+  else if (op === '-2') n -= 2;
   else if (op === 'x2') n *= 2;
   else if (op === 'div2') n = Math.floor(n / 2);
   let lv = level;
@@ -746,6 +947,9 @@ function resolveCannons(level, count, op) {
     [3, 1, '-1', 2, 4, -1],
     [2, 2, '+1', 2, 3, 0],
     [1, 2, '+1', 1, 3, 0],
+    [1, 1, '+2', 1, 3, 0],
+    [1, 4, '+2', 2, 2, 1],
+    [2, 1, '-2', 1, 4, -1],
   ];
   for (let i = 0; i < cases.length; i++) {
     const c = cases[i];
@@ -817,8 +1021,7 @@ function clearEnemies() {
     en.active = false; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
   }
   foesAlive = 0;
-  panelAlive = false;
-  panel.visible = false;
+  hideAllPanels();
   bossBar.visible = false;
   for (let i = 0; i < SHARDS; i++) { shardLife[i] = 0; shardMeshes[i].visible = false; }
   for (let t = 0; t < tierMesh.length; t++) tierMesh[t].count = 0;
@@ -836,12 +1039,17 @@ function spawnWave() {
       return a / 4294967296;
     };
   })();
-  const zFront = 40 - (rows - 1);
+  const rowGap = laneMode ? 0.78 : 1;
+  const zFront = 40 - (rows - 1) * rowGap;
   let n = 0;
   for (let r = 0; r < rows; r++) {
     const stagger = r % 2 === 1;
-    const count = stagger ? 5 : 6;
-    const xs = stagger ? [-2.8, -1.4, 0, 1.4, 2.8] : [-3.5, -2.1, -0.7, 0.7, 2.1, 3.5];
+    const xs = laneMode
+      ? (stagger
+        ? [-1.26, -0.84, -0.42, 0, 0.42, 0.84, 1.26]
+        : [-1.47, -1.05, -0.63, -0.21, 0.21, 0.63, 1.05, 1.47])
+      : (stagger ? [-2.8, -1.4, 0, 1.4, 2.8] : [-3.5, -2.1, -0.7, 0.7, 2.1, 3.5]);
+    const count = xs.length;
     for (let i = 0; i < count && n < MAX_E; i++) {
       const u = rnd();
       let tier = 0;
@@ -851,7 +1059,7 @@ function spawnWave() {
       en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
       en.tier = tier; en.maxHp = scaledHp(TIER_HP[tier]); en.hp = en.maxHp;
       en.x = xs[i];
-      en.z = zFront + r;
+      en.z = zFront + r * rowGap;
     }
   }
   if (bossWave && n < MAX_E) {
@@ -859,22 +1067,21 @@ function spawnWave() {
     en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = true; en.tele = 0; en.shotCd = 1.6;
     en.tier = 3; en.maxHp = scaledHp(40); en.hp = en.maxHp;
     en.x = 0;
-    en.z = zFront + rows;
+    en.z = zFront + rows * rowGap;
   }
   foesAlive = n;
-  panelAlive = true;
-  panelMax = Math.max(1, panelHits);
-  panelHp = panelMax;
-  panelCrack = 0;
-  panelType = pickPanel(wave);
-  panelX = panelXFor(wave);
-  panelZ = 20;
-  panel.visible = true;
-  panel.scale.set(1, 1, 1);
-  glassMat.opacity = 0.35;
-  paintCracks(0);
-  paintPanelLabel(panelType.text, panelType.good);
-  panel.position.set(panelX, 0.9, -panelZ);
+  hideAllPanels();
+  if (laneMode) {
+    const zs = [15, 22, 29, 36];
+    for (let i = 0; i < 4; i++) placePanel(panels[i], LANE_LEFT, zs[i], railType(i, wave));
+    armBarrier();
+  } else {
+    barrierAlive = false;
+    barrierWait = 0;
+    barrierGroup.visible = false;
+    placePanel(panels[0], panelXFor(wave), 20, pickPanel(wave));
+  }
+  layoutLanes();
   hideBanner();
   syncEnemyDraw();
 }
@@ -894,8 +1101,7 @@ function endWave() {
   if (gameOver) return;
   for (let i = 0; i < MAX_E; i++) enemies[i].active = false;
   foesAlive = 0;
-  panelAlive = false;
-  panel.visible = false;
+  hideAllPanels();
   showBanner('Wave clear', false);
   waveWait = 2;
   syncEnemyDraw();
@@ -925,15 +1131,66 @@ function restartV09() {
   spawnWave();
   paintHud();
 }
-function shatterPanel() {
+function breakBarrier() {
+  barrierAlive = false;
+  barrierHp = 0;
+  barrierGroup.visible = false;
+  barrierWait = 4;
+  paintBarrierFace();
   playGlass();
-  panelAlive = false;
-  panel.visible = false;
-  applyPanelOp(panelType.id);
+  if (juice) shake = Math.min(0.18, Math.max(shake, 0.14));
+  showLevelToast('BARRIER BROKEN!');
+  shock.visible = true;
+  shock.position.set(0, 1.2, -26);
+  shockLife = 0.35;
+  shock.scale.setScalar(0.35);
+  shock.material.opacity = 0.9;
+  const doomed = [];
+  let boss = null;
+  for (let i = 0; i < MAX_E; i++) {
+    const en = enemies[i];
+    if (!en.active || en.pop > 0) continue;
+    if (en.boss) boss = en;
+    else doomed.push(en);
+  }
+  doomed.sort((a, b) => a.z - b.z);
+  const nWipe = Math.round(doomed.length * 0.6);
+  for (let i = 0; i < nWipe; i++) {
+    const en = doomed[i];
+    en.hp = 0;
+    en.pop = 0.08 + i * 0.05;
+    en.popFrom = 0.7 + 0.3 * (1 / en.maxHp);
+    en.flash = 0.07;
+    popped++;
+  }
+  if (boss) {
+    const dmg = Math.max(1, Math.ceil(boss.maxHp * 0.25));
+    boss.hp -= dmg;
+    boss.flash = 0.12;
+    if (boss.hp <= 0) {
+      boss.pop = 0.08;
+      boss.popFrom = 0.7 + 0.3 * (1 / boss.maxHp);
+      popped++;
+    }
+  }
+  const bonus = hash01(wave * 29 + 5) < 0.5
+    ? { id: '+2', text: '+2', good: true }
+    : { id: 'x2', text: 'x2', good: true };
+  const bx = hash01(wave * 13 + 9) < 0.5 ? LANE_LEFT : LANE_RIGHT;
+  let slot = panels[panels.length - 1];
+  for (let i = 0; i < panels.length; i++) if (!panels[i].alive) { slot = panels[i]; break; }
+  placePanel(slot, bx, 30, bonus);
+}
+function shatterPanel(p) {
+  playGlass();
+  const sx = p.x, sz = p.z;
+  p.alive = false;
+  p.group.visible = false;
+  applyPanelOp(p.type.id);
   for (let i = 0; i < SHARDS; i++) {
     shardLife[i] = 0.42;
     shardMeshes[i].visible = true;
-    shardMeshes[i].position.set(panelX + (i - 2.5) * 0.18, 0.95, -panelZ);
+    shardMeshes[i].position.set(sx + (i - 2.5) * 0.18, 0.95, -sz);
     shardMeshes[i].rotation.z = i * 0.6;
     shardMeshes[i].material.opacity = 0.6;
     shardVX[i] = (i - 2.5) * 1.7;
@@ -1107,6 +1364,18 @@ function updateV09(dt) {
     updateEnemyFire(dt);
     updateEnemyShots(dt);
   }
+  if (barrierFlash > 0) {
+    barrierFlash = Math.max(0, barrierFlash - dt);
+    barrierMat.color.setHex(0xe6a23c);
+    if (barrierFlash > 0) barrierMat.color.lerp(FLASH_WHITE, barrierFlash / 0.12);
+  }
+  if (shockLife > 0) {
+    shockLife -= dt;
+    const u = 1 - Math.max(0, shockLife) / 0.35;
+    shock.scale.setScalar(0.35 + u * 4.4);
+    shock.material.opacity = Math.max(0, 1 - u) * 0.9;
+    if (shockLife <= 0) shock.visible = false;
+  }
   if (gameOver) { syncEnemyDraw(); return; }
   if (waveWait > 0) {
     waveWait -= dt;
@@ -1133,12 +1402,16 @@ function updateV09(dt) {
       if (gameOver) { syncEnemyDraw(); return; }
     }
   }
-  if (panelAlive) {
-    panelZ -= spd * dt;
-    if (panelZ <= 0.5) {
-      panelAlive = false;
-      panel.visible = false;
-    } else panel.position.set(panelX, 0.9, -panelZ);
+  for (let i = 0; i < panels.length; i++) {
+    const p = panels[i];
+    if (!p.alive) continue;
+    p.z -= spd * dt;
+    if (p.z <= 0.5) { p.alive = false; p.group.visible = false; }
+    else p.group.position.set(p.x, 0.9, -p.z);
+  }
+  if (laneMode && !barrierAlive && barrierWait > 0) {
+    barrierWait -= dt;
+    if (barrierWait <= 0 && waveWait <= 0) armBarrier();
   }
   syncEnemyDraw();
   if (!gameOver && foesAlive <= 0 && waveWait <= 0) endWave();
@@ -1713,6 +1986,9 @@ const inHpNum = document.getElementById('in-hpnum');
 const inBoss = document.getElementById('in-boss');
 const inEfire = document.getElementById('in-efire');
 const inJuice = document.getElementById('in-juice');
+const inLane = document.getElementById('in-lane');
+const inBhp = document.getElementById('in-bhp');
+const outBhp = document.getElementById('out-bhp');
 const inEshot = document.getElementById('in-eshot');
 const outEshot = document.getElementById('out-eshot');
 const inHpRamp = document.getElementById('in-hpramp');
@@ -1758,7 +2034,7 @@ function persistTune() {
   try {
     localStorage.setItem(TUNE_KEY, JSON.stringify({
       sensitivity: CFG.sensitivity, smoothK: CFG.smoothK, clampX: CFG.clampX, touchSmooth, gateFx, marker: markerOn, m2: m2On,
-      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
+      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, laneMode, barrierHP, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
     }));
   } catch (_) {}
 }
@@ -1781,6 +2057,9 @@ function loadTune() {
   if (typeof saved.bossWaves === 'boolean') bossWaves = saved.bossWaves;
   if (typeof saved.enemyFire === 'boolean') enemyFire = saved.enemyFire;
   if (typeof saved.juice === 'boolean') juice = saved.juice;
+  if (typeof saved.laneMode === 'boolean') laneMode = saved.laneMode;
+  const bh = quantize(saved.barrierHP, 15, 150, 5);
+  if (bh != null) barrierHP = bh;
   const es = quantize(saved.enemyShotDmg, 0, 25, 1);
   if (es != null) enemyShotDmg = es;
   const hr = quantize(saved.hpRamp, 0, 0.30, 0.02);
@@ -1827,6 +2106,9 @@ function syncTuneUi() {
   inBoss.checked = bossWaves;
   inEfire.checked = enemyFire;
   inJuice.checked = juice;
+  inLane.checked = laneMode;
+  inBhp.value = String(barrierHP);
+  outBhp.textContent = String(barrierHP);
   inEshot.value = String(enemyShotDmg);
   outEshot.textContent = String(enemyShotDmg);
   inHpRamp.value = String(hpRamp);
@@ -1962,6 +2244,20 @@ inJuice.addEventListener('change', () => {
   if (!juice) shake = 0;
   persistTune();
 });
+inLane.addEventListener('change', () => {
+  laneMode = inLane.checked;
+  layoutLanes();
+  persistTune();
+  if (v09On && !gameOver && waveWait <= 0) spawnWave();
+  else paintHud();
+});
+inBhp.addEventListener('input', () => {
+  const v = quantize(inBhp.value, 15, 150, 5);
+  if (v == null) return;
+  barrierHP = v;
+  outBhp.textContent = String(v);
+  persistTune();
+});
 inEshot.addEventListener('input', () => {
   const v = quantize(inEshot.value, 0, 25, 1);
   if (v == null) return;
@@ -2020,6 +2316,7 @@ inV09.addEventListener('change', () => {
     cannonLevel = startLevel;
   }
   applyM2();
+  layoutLanes();
   paintHud();
   persistTune();
 });
@@ -2045,6 +2342,8 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   enemyFire = true;
   enemyShotDmg = 8;
   juice = true;
+  laneMode = true;
+  barrierHP = 40;
   soundOn = true;
   popVol = 1;
   chimeVol = 1;
@@ -2118,7 +2417,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.17\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.18\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {
@@ -2208,15 +2507,34 @@ function frame(now) {
           break;
         }
       }
-      if (bAge[i] < CFG.bulletLife && panelAlive) {
+      if (bAge[i] < CFG.bulletLife) {
         const hw = 0.85, hd = 0.2;
-        if (px >= panelX - hw && px <= panelX + hw && z1 >= panelZ - hd && z0 <= panelZ + hd) {
-          panelHp--;
-          const taken = panelMax - panelHp;
-          const stage = crackStage(taken, panelMax);
-          if (stage !== panelCrack) { panelCrack = stage; paintCracks(stage); }
+        for (let pi = 0; pi < panels.length; pi++) {
+          const p = panels[pi];
+          if (!p.alive) continue;
+          if (px >= p.x - hw && px <= p.x + hw && z1 >= p.z - hd && z0 <= p.z + hd) {
+            p.hp--;
+            const taken = p.max - p.hp;
+            const stage = crackStage(taken, p.max);
+            if (stage !== p.crack) { p.crack = stage; p.paintCracks(stage); }
+            bAge[i] = CFG.bulletLife;
+            if (p.hp <= 0) shatterPanel(p);
+            break;
+          }
+        }
+      }
+      if (bAge[i] < CFG.bulletLife && laneMode && barrierAlive) {
+        const hw = 0.82, hd = 0.46;
+        if (px >= LANE_RIGHT - hw && px <= LANE_RIGHT + hw && z1 >= BARRIER_Z - hd && z0 <= BARRIER_Z + hd) {
+          const dmg = LEVEL_DMG[(bLvl[i] || 1) - 1] || 1;
+          barrierHp -= dmg;
+          barrierFlash = 0.12;
+          const taken = barrierMax - Math.max(0, barrierHp);
+          const stage = crackStage(taken, barrierMax);
+          if (stage !== barrierCrack) { barrierCrack = stage; paintBarrierCracks(stage); }
           bAge[i] = CFG.bulletLife;
-          if (panelHp <= 0) shatterPanel();
+          if (barrierHp <= 0) breakBarrier();
+          else paintBarrierFace();
         }
       }
     } else {

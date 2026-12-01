@@ -65,7 +65,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.17</div>
+<div id="hud">v0.18</div>
 <div id="actions">
   <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel">TUNE</button>
   <button id="toggle" type="button">FPS</button>
@@ -116,6 +116,10 @@
   <label class="tune-check"><input id="in-boss" type="checkbox" checked> Boss waves</label>
   <label class="tune-check"><input id="in-efire" type="checkbox" checked> Enemy fire</label>
   <label class="tune-check"><input id="in-juice" type="checkbox" checked> Juice</label>
+  <label class="tune-check"><input id="in-lane" type="checkbox" checked> 3-Lane mode</label>
+  <label>Barrier HP <output id="out-bhp">40</output>
+    <input id="in-bhp" type="range" min="15" max="150" step="5" value="40">
+  </label>
   <label>Enemy shot dmg <output id="out-eshot">8</output>
     <input id="in-eshot" type="range" min="0" max="25" step="1" value="8">
   </label>

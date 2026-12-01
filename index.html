@@ -49,13 +49,23 @@
   #level-toast[hidden] { display:none; }
   #banner.over { pointer-events:auto; }
   #banner.clear { pointer-events:none; }
+  #gameover { position:fixed; inset:0; z-index:7; display:flex; align-items:center; justify-content:center;
+    background:rgba(4,16,36,.72); padding:16px; box-sizing:border-box; }
+  #gameover[hidden] { display:none; }
+  #gameover .card { width:min(320px, calc(100vw - 32px)); text-align:center;
+    background:rgba(5,20,45,.94); border:1px solid rgba(160,200,255,.55); border-radius:14px;
+    padding:22px 18px 18px; font:600 16px/1.45 system-ui, sans-serif; color:#e7f2ff; }
+  #gameover h2 { margin:0 0 12px; font:900 32px/1.1 system-ui, sans-serif; color:#fff; }
+  #gameover p { margin:6px 0; }
+  #gameover button { margin-top:16px; width:100%; font:800 20px/1 system-ui, sans-serif; padding:16px 12px;
+    color:#061018; background:#d7fff0; border:0; border-radius:12px; touch-action:manipulation; }
   #hint { position:fixed; bottom:calc(env(safe-area-inset-bottom) + 18px); left:0; right:0; text-align:center;
     font:600 15px system-ui, sans-serif; color:rgba(207,230,255,.75); pointer-events:none; transition:opacity .6s; }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.16</div>
+<div id="hud">v0.17</div>
 <div id="actions">
   <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel">TUNE</button>
   <button id="toggle" type="button">FPS</button>
@@ -105,6 +115,7 @@
   <label class="tune-check"><input id="in-hpnum" type="checkbox"> HP numbers</label>
   <label class="tune-check"><input id="in-boss" type="checkbox" checked> Boss waves</label>
   <label class="tune-check"><input id="in-efire" type="checkbox" checked> Enemy fire</label>
+  <label class="tune-check"><input id="in-juice" type="checkbox" checked> Juice</label>
   <label>Enemy shot dmg <output id="out-eshot">8</output>
     <input id="in-eshot" type="range" min="0" max="25" step="1" value="8">
   </label>
@@ -123,6 +134,15 @@
 </div>
 <div id="safe-bottom" aria-hidden="true"></div>
 <div id="banner" hidden></div>
+<div id="gameover" hidden>
+  <div class="card">
+    <h2>Game Over</h2>
+    <p>Wave <span id="go-wave">1</span></p>
+    <p>Balloons popped <span id="go-pops">0</span></p>
+    <p>Best Wave <span id="go-best">0</span></p>
+    <button id="go-again" type="button">Play Again</button>
+  </div>
+</div>
 <div id="level-toast" hidden></div>
 <div id="hint">Drag left / right anywhere to steer</div>
 <script type="module" src="./main.js"></script>

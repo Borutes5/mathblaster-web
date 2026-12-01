@@ -309,7 +309,7 @@ for (let d = 1; d <= 8; d++) {
 }
 const enemies = [];
 for (let i = 0; i < MAX_E; i++) {
-  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false, tele: 0, shotCd: 0 });
+  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false, tele: 0, shotCd: 0, pulse: 0 });
 }
 const bossBarMat = new THREE.MeshBasicMaterial({ color: 0xff5d8a });
 const bossBar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 0.05), bossBarMat);
@@ -493,7 +493,7 @@ function burstBalloon(en) {
   emitRing(en.x, y, -en.z + 0.12, en.tier >= 2);
   emitFlash(en.x, y, -en.z + 0.18, s);
   if (en.tier === 3) {
-    shake = 0.16;
+    if (juice) shake = Math.min(0.18, Math.max(shake, 0.16));
     playPop(2);
     playBossChime();
   } else {
@@ -621,7 +621,29 @@ let speedRamp = 0.10;
 
 let shooters = 1, cannonLevel = 1, startLevel = 1, cannonFlash = 0;
 let shooterHp = 100, wave = 1, waveWait = 0, gameOver = false, hpFlash = 0, foesAlive = 0;
-let hpRamp = 0.12, bossWaves = true;
+let hpRamp = 0.12, bossWaves = true, juice = true;
+let popped = 0, bestWave = 0;
+const BEST_KEY = 'mathblaster-best-wave';
+try { bestWave = Math.max(0, parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0); } catch (_) { bestWave = 0; }
+function noteBest() {
+  if (wave > bestWave) {
+    bestWave = wave;
+    try { localStorage.setItem(BEST_KEY, String(bestWave)); } catch (_) {}
+  }
+}
+function showGameOver() {
+  noteBest();
+  const el = document.getElementById('gameover');
+  const waveEl = document.getElementById('go-wave');
+  const popsEl = document.getElementById('go-pops');
+  const bestEl = document.getElementById('go-best');
+  if (waveEl) waveEl.textContent = String(wave);
+  if (popsEl) popsEl.textContent = String(popped);
+  if (bestEl) bestEl.textContent = String(bestWave);
+  if (el) el.hidden = false;
+  hideBanner();
+  paintHud();
+}
 function hpScaleFor(w) { return 1 + Math.max(0, w - 1) * hpRamp; }
 function scaledHp(base) { return Math.max(1, Math.ceil(base * hpScaleFor(wave))); }
 const banner = document.getElementById('banner');
@@ -739,6 +761,7 @@ function applyPanelOp(id) {
   shooters = next.count;
   if (next.dir > 0) {
     cannonFlash = 0.18;
+    if (juice) shake = Math.min(0.18, Math.max(shake, 0.07));
     showLevelToast('LEVEL ' + cannonLevel);
     try { playLevelChime(true); } catch (_) {}
   } else if (next.dir < 0) {
@@ -791,7 +814,7 @@ function waveSpeed() {
 function clearEnemies() {
   for (let i = 0; i < MAX_E; i++) {
     const en = enemies[i];
-    en.active = false; en.pop = 0; en.flash = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
+    en.active = false; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
   }
   foesAlive = 0;
   panelAlive = false;
@@ -825,7 +848,7 @@ function spawnWave() {
       if (u > mix.s + mix.m) tier = 2;
       else if (u > mix.s) tier = 1;
       const en = enemies[n++];
-      en.active = true; en.pop = 0; en.flash = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
+      en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
       en.tier = tier; en.maxHp = scaledHp(TIER_HP[tier]); en.hp = en.maxHp;
       en.x = xs[i];
       en.z = zFront + r;
@@ -833,7 +856,7 @@ function spawnWave() {
   }
   if (bossWave && n < MAX_E) {
     const en = enemies[n++];
-    en.active = true; en.pop = 0; en.flash = 0; en.boss = true; en.tele = 0; en.shotCd = 1.6;
+    en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = true; en.tele = 0; en.shotCd = 1.6;
     en.tier = 3; en.maxHp = scaledHp(40); en.hp = en.maxHp;
     en.x = 0;
     en.z = zFront + rows;
@@ -859,11 +882,12 @@ function damageShooter(n) {
   if (gameOver || !v09On) return;
   shooterHp = Math.max(0, shooterHp - n);
   hpFlash = 0.28;
+  if (juice && n > 0) shake = Math.min(0.18, Math.max(shake, 0.08));
   paintHud();
   if (shooterHp <= 0) {
     gameOver = true;
     waveWait = 0;
-    showBanner('Game over - tap to restart', true);
+    showGameOver();
   }
 }
 function endWave() {
@@ -891,6 +915,13 @@ function restartV09() {
   clearBullets();
   clearPops();
   clearEnemyShots();
+  popped = 0;
+  popStreak = 0;
+  lastPopAt = -10;
+  chimeAt = 0;
+  popQueueTime = 0;
+  const over = document.getElementById('gameover');
+  if (over) over.hidden = true;
   spawnWave();
   paintHud();
 }
@@ -946,6 +977,11 @@ function syncEnemyDraw() {
         sx = 1.38 - 0.5 * k;
         sy = 0.6 + 0.95 * k;
       }
+    }
+    if (en.pulse > 0 && en.pop <= 0) {
+      const k = en.pulse / 0.07;
+      sx *= 1 + 0.1 * k;
+      sy *= 1 - 0.08 * k;
     }
     const bob = en.pop > 0 ? 0 : Math.sin(animT * 2.3 + i * 1.31) * 0.045;
     const sway = en.pop > 0 ? 0 : Math.sin(animT * 1.55 + i * 0.87) * 0.03;
@@ -1089,6 +1125,7 @@ function updateV09(dt) {
     if (en.pop > 0) continue;
     en.z -= spd * TIER_SLOW[en.tier] * dt;
     if (en.flash > 0) en.flash = Math.max(0, en.flash - dt);
+    if (en.pulse > 0) en.pulse = Math.max(0, en.pulse - dt);
     if (en.z <= 0.5) {
       en.active = false;
       foesAlive--;
@@ -1110,6 +1147,12 @@ banner.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
 banner.addEventListener('click', (e) => {
   e.stopPropagation();
   if (gameOver) restartV09();
+});
+const againBtn = document.getElementById('go-again');
+againBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+againBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  restartV09();
 });
 const levelToast = document.getElementById('level-toast');
 let toastLeft = 0;
@@ -1256,6 +1299,8 @@ const BLOOP = [
   { f0: 520, f1: 180, dur: 0.14, peak: 0.46, puff: 0.11, puffPeak: 0.12 },
   { f0: 380, f1: 120, dur: 0.18, peak: 0.50, puff: 0.13, puffPeak: 0.14 },
 ];
+let popStreak = 0;
+let lastPopAt = -10;
 function playPop(tier) {
   if (!soundOn || !audioCtx || !masterBus || audioCtx.state !== 'running') return;
   if (audioVoices >= 8) return;
@@ -1263,8 +1308,12 @@ function playPop(tier) {
   const t = Math.max(now, popQueueTime);
   if (t - now > 0.1) return;
   popQueueTime = t + 0.028;
+  const gap = now - lastPopAt;
+  if (gap > 0.4) popStreak = 0;
+  else if (gap <= 0.35) popStreak = Math.min(17, popStreak + 1);
+  lastPopAt = now;
   const spec = BLOOP[tier] || BLOOP[0];
-  const pitch = 0.9 + Math.random() * 0.2;
+  const pitch = 0.9 + Math.random() * 0.2 + Math.min(0.25, popStreak * 0.015);
   if (!puffNoise[tier]) puffNoise[tier] = noiseBuffer(spec.puff, 1.2);
   audioVoices++;
   const osc = audioCtx.createOscillator();
@@ -1633,7 +1682,7 @@ canvas.addEventListener('lostpointercapture', endPointer);
 function eventInTuneUi(e) {
   const n = e.target;
   const el = n && n.nodeType === 1 ? n : n && n.parentElement;
-  return !!(el && el.closest && el.closest('#actions, #tune-panel, #banner'));
+  return !!(el && el.closest && el.closest('#actions, #tune-panel, #banner, #gameover'));
 }
 const block = (e) => {
   if (e.type.startsWith('touch') && eventInTuneUi(e)) return;
@@ -1663,6 +1712,7 @@ const inV09 = document.getElementById('in-v09');
 const inHpNum = document.getElementById('in-hpnum');
 const inBoss = document.getElementById('in-boss');
 const inEfire = document.getElementById('in-efire');
+const inJuice = document.getElementById('in-juice');
 const inEshot = document.getElementById('in-eshot');
 const outEshot = document.getElementById('out-eshot');
 const inHpRamp = document.getElementById('in-hpramp');
@@ -1708,7 +1758,7 @@ function persistTune() {
   try {
     localStorage.setItem(TUNE_KEY, JSON.stringify({
       sensitivity: CFG.sensitivity, smoothK: CFG.smoothK, clampX: CFG.clampX, touchSmooth, gateFx, marker: markerOn, m2: m2On,
-      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
+      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
     }));
   } catch (_) {}
 }
@@ -1730,6 +1780,7 @@ function loadTune() {
   hpNumbers = saved.hpNumbers === true;
   if (typeof saved.bossWaves === 'boolean') bossWaves = saved.bossWaves;
   if (typeof saved.enemyFire === 'boolean') enemyFire = saved.enemyFire;
+  if (typeof saved.juice === 'boolean') juice = saved.juice;
   const es = quantize(saved.enemyShotDmg, 0, 25, 1);
   if (es != null) enemyShotDmg = es;
   const hr = quantize(saved.hpRamp, 0, 0.30, 0.02);
@@ -1775,6 +1826,7 @@ function syncTuneUi() {
   inHpNum.checked = hpNumbers;
   inBoss.checked = bossWaves;
   inEfire.checked = enemyFire;
+  inJuice.checked = juice;
   inEshot.value = String(enemyShotDmg);
   outEshot.textContent = String(enemyShotDmg);
   inHpRamp.value = String(hpRamp);
@@ -1905,6 +1957,11 @@ inEfire.addEventListener('change', () => {
   }
   persistTune();
 });
+inJuice.addEventListener('change', () => {
+  juice = inJuice.checked;
+  if (!juice) shake = 0;
+  persistTune();
+});
 inEshot.addEventListener('input', () => {
   const v = quantize(inEshot.value, 0, 25, 1);
   if (v == null) return;
@@ -1987,6 +2044,7 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   hpRamp = 0.12;
   enemyFire = true;
   enemyShotDmg = 8;
+  juice = true;
   soundOn = true;
   popVol = 1;
   chimeVol = 1;
@@ -2060,9 +2118,9 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.16\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.17\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
-    text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}\nL${cannonLevel} x${shooters}  pool ${count}`;
+    text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {
       const last = markerLast == null ? '—' : markerLast.toFixed(2) + 's';
       const avg = markerN ? (markerSum / markerN).toFixed(2) + 's' : '—';
@@ -2137,10 +2195,14 @@ function frame(now) {
           if (px < en.x - hitR || px > en.x + hitR) continue;
           if (z1 < en.z - hitR || z0 > en.z + hitR) continue;
           en.hp -= LEVEL_DMG[(bLvl[i] || 1) - 1] || 1;
-          en.flash = 0.12;
           if (en.hp <= 0) {
             en.pop = 0.08;
             en.popFrom = 0.7 + 0.3 * (1 / en.maxHp);
+            en.flash = 0.07;
+            popped++;
+          } else {
+            en.flash = 0.07;
+            en.pulse = 0.07;
           }
           bAge[i] = CFG.bulletLife;
           break;

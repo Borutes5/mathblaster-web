@@ -18,7 +18,22 @@ const CFG = {
 };
 
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+function hardwareAntialias() {
+  // MSAA is cheap on a phone GPU and too expensive in SwiftShader for the dense horde.
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl', { antialias: false, powerPreference: 'high-performance' });
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+    return !/swiftshader|llvmpipe|softpipe|software/i.test(name);
+  } catch (_) {
+    return true;
+  }
+}
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: hardwareAntialias(), powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b2a5b);
@@ -213,7 +228,7 @@ hpBar.visible = false;
 scene.add(hpBar);
 
 // Enemies: one InstancedMesh per tier so a full board (~48) stays one draw each.
-const MAX_E = 64;
+const MAX_E = 280;
 const TIER_R = [0.3, 0.4, 0.55, 1.21];
 const TIER_HP = [1, 3, 8, 40];
 const TIER_LEAK = [5, 10, 25, 40];
@@ -309,7 +324,7 @@ for (let d = 1; d <= 8; d++) {
 }
 const enemies = [];
 for (let i = 0; i < MAX_E; i++) {
-  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false, tele: 0, shotCd: 0, pulse: 0 });
+  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false, tele: 0, shotCd: 0, pulse: 0, spdMul: 1 });
 }
 const bossBarMat = new THREE.MeshBasicMaterial({ color: 0xff5d8a });
 const bossBar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 0.05), bossBarMat);
@@ -664,6 +679,8 @@ for (let i = 0; i < SHARDS; i++) {
 let panelHits = PANEL_HITS_DEFAULT;
 let laneMode = true;
 let barrierHP = 40;
+let hordeDensity = 1;
+let barrierPrize = { id: '+2', text: '+2', good: true };
 let barrierHp = 0, barrierMax = 0, barrierAlive = false, barrierWait = 0, barrierFlash = 0, barrierCrack = 0;
 const LANE_LEFT = -2.96, LANE_RIGHT = 2.96, LANE_DIV_L = -1.92, LANE_DIV_R = 1.92, BARRIER_Z = 22;
 const RAIL_GOOD = [
@@ -697,22 +714,56 @@ barrierCrackCanvas.width = barrierCrackCanvas.height = 256;
 const barrierCrackCtx = barrierCrackCanvas.getContext('2d');
 const barrierCrackTex = new THREE.CanvasTexture(barrierCrackCanvas);
 barrierCrackTex.colorSpace = THREE.SRGBColorSpace;
-const barrierMat = new THREE.MeshLambertMaterial({ color: 0xe6a23c });
+const barrierMat = new THREE.MeshPhongMaterial({
+  color: 0x4a1218, emissive: 0x7a1824, emissiveIntensity: 0.35, shininess: 24, specular: 0x553030,
+});
 const barrierGroup = new THREE.Group();
-const barrierBody = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.7, 0.72), barrierMat);
+const barrierBody = new THREE.Mesh(new THREE.SphereGeometry(0.78, 20, 16), barrierMat);
+barrierBody.scale.set(1, 1.12, 1);
 barrierGroup.add(barrierBody);
-barrierGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(barrierBody.geometry), new THREE.LineBasicMaterial({ color: 0xfff1c4 })));
-const barrierLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3),
+const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 0.28, 8),
+  new THREE.MeshLambertMaterial({ color: 0x2a221c }));
+fuse.position.set(0, 0.98, 0);
+barrierGroup.add(fuse);
+const sparkMat = new THREE.MeshBasicMaterial({ color: 0xffc14a, transparent: true, opacity: 1 });
+const spark = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), sparkMat);
+spark.position.set(0, 1.16, 0);
+barrierGroup.add(spark);
+const floorRing = new THREE.Mesh(new THREE.RingGeometry(0.98, 1.22, 40),
+  new THREE.MeshBasicMaterial({ color: 0xff9a2a, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }));
+floorRing.rotation.x = -Math.PI / 2;
+floorRing.position.y = -0.84;
+barrierGroup.add(floorRing);
+const barrierLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.7),
   new THREE.MeshBasicMaterial({ map: barrierTex, transparent: true, depthWrite: false }));
-barrierLabel.position.set(0, 0.1, 0.38);
+barrierLabel.position.set(0, 0.02, 0.84);
 barrierGroup.add(barrierLabel);
-const barrierCrackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 2.3),
+const barrierCrackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15),
   new THREE.MeshBasicMaterial({ map: barrierCrackTex, transparent: true, depthWrite: false }));
-barrierCrackMesh.position.set(0, 0, 0.39);
+barrierCrackMesh.position.set(0, 0.02, 0.86);
 barrierGroup.add(barrierCrackMesh);
+const prizeCanvas = document.createElement('canvas');
+prizeCanvas.width = 256; prizeCanvas.height = 128;
+const prizeCtx = prizeCanvas.getContext('2d');
+prizeCtx.textAlign = 'center'; prizeCtx.textBaseline = 'middle';
+const prizeTex = new THREE.CanvasTexture(prizeCanvas);
+prizeTex.colorSpace = THREE.SRGBColorSpace;
+const prizeBadge = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.6),
+  new THREE.MeshBasicMaterial({ map: prizeTex, transparent: true, depthWrite: false }));
+prizeBadge.position.set(0, 1.95, 0);
+barrierGroup.add(prizeBadge);
 barrierGroup.visible = false;
-barrierGroup.position.set(LANE_RIGHT, 1.35, -BARRIER_Z);
+barrierGroup.position.set(LANE_RIGHT, 0.92, -BARRIER_Z);
 scene.add(barrierGroup);
+const previewRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 1.05, 48),
+  new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }));
+previewRing.rotation.x = -Math.PI / 2;
+previewRing.position.set(LANE_RIGHT, 0.05, -BARRIER_Z);
+previewRing.visible = false;
+scene.add(previewRing);
+const BOMB_COLD = new THREE.Color(0x4a1218);
+const BOMB_MID = new THREE.Color(0xff6a1a);
+const BOMB_HOT = new THREE.Color(0xfff4c8);
 function shockRingTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
@@ -767,6 +818,17 @@ function paintBarrierCracks(stage) {
   }
   barrierCrackTex.needsUpdate = true;
 }
+function paintPrize(type) {
+  const g = prizeCtx;
+  g.clearRect(0, 0, 256, 128);
+  g.font = '900 96px system-ui, -apple-system, Helvetica, Arial, sans-serif';
+  g.lineWidth = 14;
+  g.strokeStyle = '#062010';
+  g.fillStyle = '#e9ffe4';
+  g.strokeText(type.text, 128, 72);
+  g.fillText(type.text, 128, 72);
+  prizeTex.needsUpdate = true;
+}
 function layoutLanes() {
   const on = laneMode && v09On;
   divL.visible = on;
@@ -774,7 +836,14 @@ function layoutLanes() {
   if (!laneMode) {
     barrierAlive = false;
     barrierGroup.visible = false;
+    previewRing.visible = false;
   }
+}
+function rollBarrierPrize() {
+  barrierPrize = hash01(wave * 29 + 5) < 0.5
+    ? { id: '+2', text: '+2', good: true }
+    : { id: 'x2', text: 'x2', good: true };
+  paintPrize(barrierPrize);
 }
 function armBarrier() {
   barrierMax = scaledHp(barrierHP);
@@ -783,11 +852,27 @@ function armBarrier() {
   barrierWait = 0;
   barrierCrack = 0;
   barrierFlash = 0.12;
-  barrierMat.color.setHex(0xe6a23c);
+  rollBarrierPrize();
+  barrierMat.color.copy(BOMB_COLD);
+  barrierMat.emissive.setHex(0x7a1824);
+  barrierMat.emissiveIntensity = 0.35;
   barrierGroup.visible = true;
-  barrierGroup.position.set(LANE_RIGHT, 1.35, -BARRIER_Z);
+  barrierGroup.position.set(LANE_RIGHT, 0.92, -BARRIER_Z);
+  previewRing.visible = false;
   paintBarrierFace();
   paintBarrierCracks(0);
+}
+function laneRowsFor(w) {
+  const base = Math.min(15, 12 + Math.floor((w - 1) / 5));
+  return Math.max(4, Math.min(24, Math.round(base * hordeDensity)));
+}
+function laneXs(stagger) {
+  const n = Math.max(4, Math.min(12, Math.round((stagger ? 9 : 10) * Math.sqrt(hordeDensity))));
+  const span = 2.7;
+  const step = span / (n - 1);
+  const xs = [];
+  for (let i = 0; i < n; i++) xs.push(-span / 2 + i * step);
+  return xs;
 }
 function hideAllPanels() {
   for (let i = 0; i < panels.length; i++) {
@@ -1030,7 +1115,8 @@ function clearEnemies() {
 function spawnWave() {
   clearEnemies();
   const bossWave = bossWaves && wave % 5 === 0;
-  const rows = bossWave ? Math.max(2, Math.floor(waveRows(wave) / 2)) : waveRows(wave);
+  const fullRows = laneMode ? laneRowsFor(wave) : waveRows(wave);
+  const rows = bossWave ? (laneMode ? Math.max(8, Math.round(fullRows * 0.7)) : Math.max(2, Math.floor(waveRows(wave) / 2))) : fullRows;
   const mix = mixAt(wave);
   const rnd = (() => {
     let a = (wave * 9973 + 17) >>> 0;
@@ -1039,33 +1125,39 @@ function spawnWave() {
       return a / 4294967296;
     };
   })();
-  const rowGap = laneMode ? 0.78 : 1;
+  const rowGap = laneMode ? 0.62 : 1;
   const zFront = 40 - (rows - 1) * rowGap;
   let n = 0;
   for (let r = 0; r < rows; r++) {
     const stagger = r % 2 === 1;
-    const xs = laneMode
-      ? (stagger
-        ? [-1.26, -0.84, -0.42, 0, 0.42, 0.84, 1.26]
-        : [-1.47, -1.05, -0.63, -0.21, 0.21, 0.63, 1.05, 1.47])
-      : (stagger ? [-2.8, -1.4, 0, 1.4, 2.8] : [-3.5, -2.1, -0.7, 0.7, 2.1, 3.5]);
+    const xs = laneMode ? laneXs(stagger) : (stagger ? [-2.8, -1.4, 0, 1.4, 2.8] : [-3.5, -2.1, -0.7, 0.7, 2.1, 3.5]);
     const count = xs.length;
     for (let i = 0; i < count && n < MAX_E; i++) {
       const u = rnd();
       let tier = 0;
-      if (u > mix.s + mix.m) tier = 2;
+      if (laneMode && r < rows * 0.4) {
+        const smallCut = Math.min(0.96, mix.s + 0.12);
+        if (u > smallCut + mix.m * 0.65) tier = 2;
+        else if (u > smallCut) tier = 1;
+      } else if (u > mix.s + mix.m) tier = 2;
       else if (u > mix.s) tier = 1;
       const en = enemies[n++];
       en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
       en.tier = tier; en.maxHp = scaledHp(TIER_HP[tier]); en.hp = en.maxHp;
+      en.spdMul = 1;
       en.x = xs[i];
       en.z = zFront + r * rowGap;
+      if (laneMode) {
+        en.x = Math.max(-1.7, Math.min(1.7, en.x + (rnd() * 2 - 1) * 0.16));
+        en.z += (rnd() * 2 - 1) * 0.22;
+        en.spdMul = 0.94 + rnd() * 0.12;
+      }
     }
   }
   if (bossWave && n < MAX_E) {
     const en = enemies[n++];
     en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = true; en.tele = 0; en.shotCd = 1.6;
-    en.tier = 3; en.maxHp = scaledHp(40); en.hp = en.maxHp;
+    en.tier = 3; en.maxHp = scaledHp(40); en.hp = en.maxHp; en.spdMul = 1;
     en.x = 0;
     en.z = zFront + rows * rowGap;
   }
@@ -1138,6 +1230,8 @@ function breakBarrier() {
   barrierWait = 4;
   paintBarrierFace();
   playGlass();
+  playThud();
+  previewRing.visible = false;
   if (juice) shake = Math.min(0.18, Math.max(shake, 0.14));
   showLevelToast('BARRIER BROKEN!');
   shock.visible = true;
@@ -1173,9 +1267,7 @@ function breakBarrier() {
       popped++;
     }
   }
-  const bonus = hash01(wave * 29 + 5) < 0.5
-    ? { id: '+2', text: '+2', good: true }
-    : { id: 'x2', text: 'x2', good: true };
+  const bonus = barrierPrize || { id: '+2', text: '+2', good: true };
   const bx = hash01(wave * 13 + 9) < 0.5 ? LANE_LEFT : LANE_RIGHT;
   let slot = panels[panels.length - 1];
   for (let i = 0; i < panels.length; i++) if (!panels[i].alive) { slot = panels[i]; break; }
@@ -1221,9 +1313,10 @@ function syncEnemyDraw() {
   for (let i = 0; i < MAX_E; i++) {
     const en = enemies[i];
     if (!en.active || !v09On) continue;
+    const popping = en.pop > 0 && en.pop <= 0.08;
     const shrink = en.pop > 0 ? (en.popFrom || 1) : (0.7 + 0.3 * (en.hp / en.maxHp));
     let sx = 1, sy = 1;
-    if (en.pop > 0) {
+    if (popping) {
       const u = 1 - Math.max(en.pop, 0) / 0.08;
       if (u < 0.4) {
         const k = u / 0.4;
@@ -1240,9 +1333,9 @@ function syncEnemyDraw() {
       sx *= 1 + 0.1 * k;
       sy *= 1 - 0.08 * k;
     }
-    const bob = en.pop > 0 ? 0 : Math.sin(animT * 2.3 + i * 1.31) * 0.045;
-    const sway = en.pop > 0 ? 0 : Math.sin(animT * 1.55 + i * 0.87) * 0.03;
-    const tilt = en.pop > 0 ? 0 : Math.sin(animT * 1.55 + i * 0.87) * 0.1;
+    const bob = popping ? 0 : Math.sin(animT * 2.3 + i * 1.31) * 0.045;
+    const sway = popping ? 0 : Math.sin(animT * 1.55 + i * 0.87) * 0.03;
+    const tilt = popping ? 0 : Math.sin(animT * 1.55 + i * 0.87) * 0.1;
     const wob = en.flash > 0 ? Math.sin(animT * 36 + i * 1.7) * 0.14 * (en.flash / 0.12) : 0;
     const mesh = tierMesh[en.tier];
     const slot = counts[en.tier]++;
@@ -1252,7 +1345,7 @@ function syncEnemyDraw() {
     _dummy.scale.set(r * sx, r * sy, r * sx);
     _dummy.updateMatrix();
     mesh.setMatrixAt(slot, _dummy.matrix);
-    _tint.copy(TIER_COLOR[en.tier]).lerp(FLASH_WHITE, en.pop > 0 ? 0.55 : Math.min(1, en.flash / 0.12));
+    _tint.copy(TIER_COLOR[en.tier]).lerp(FLASH_WHITE, popping ? 0.55 : Math.min(1, en.flash / 0.12));
     if (en.tele > 0) {
       const pulse = 0.45 + 0.55 * Math.sin(animT * 26);
       _tint.lerp(TELE_GLOW, pulse);
@@ -1364,11 +1457,29 @@ function updateV09(dt) {
     updateEnemyFire(dt);
     updateEnemyShots(dt);
   }
-  if (barrierFlash > 0) {
-    barrierFlash = Math.max(0, barrierFlash - dt);
-    barrierMat.color.setHex(0xe6a23c);
-    if (barrierFlash > 0) barrierMat.color.lerp(FLASH_WHITE, barrierFlash / 0.12);
-  }
+  if (barrierAlive && laneMode) {
+    const ratio = barrierMax > 0 ? Math.max(0, barrierHp) / barrierMax : 1;
+    const heat = 1 - ratio;
+    barrierMat.color.copy(BOMB_COLD).lerp(BOMB_MID, Math.min(1, heat * 1.35));
+    barrierMat.emissive.copy(BOMB_COLD).lerp(BOMB_HOT, heat);
+    barrierMat.emissiveIntensity = 0.28 + heat * 1.35;
+    if (barrierFlash > 0) {
+      barrierFlash = Math.max(0, barrierFlash - dt);
+      barrierMat.emissive.lerp(FLASH_WHITE, barrierFlash / 0.12);
+    }
+    const pulse = Math.sin(animT * (2.2 + heat * 7));
+    const s = 1 + (0.025 + heat * 0.05) * pulse;
+    barrierBody.scale.set(s, s * 1.12, s);
+    sparkMat.opacity = 0.4 + 0.6 * Math.abs(Math.sin(animT * (16 + heat * 22)));
+    prizeBadge.rotation.y += dt * 1.5;
+    prizeBadge.position.y = 1.95 + Math.sin(animT * 2.1) * 0.08;
+    if (ratio < 0.3) {
+      previewRing.visible = true;
+      const u = 0.55 + 0.45 * Math.sin(animT * 3.4);
+      previewRing.scale.setScalar(1.5 + u * 2.6);
+      previewRing.material.opacity = 0.16 + 0.28 * u;
+    } else previewRing.visible = false;
+  } else if (barrierFlash > 0) barrierFlash = Math.max(0, barrierFlash - dt);
   if (shockLife > 0) {
     shockLife -= dt;
     const u = 1 - Math.max(0, shockLife) / 0.35;
@@ -1392,7 +1503,7 @@ function updateV09(dt) {
     const en = enemies[i];
     if (!en.active) continue;
     if (en.pop > 0) continue;
-    en.z -= spd * TIER_SLOW[en.tier] * dt;
+    en.z -= spd * TIER_SLOW[en.tier] * (en.spdMul || 1) * dt;
     if (en.flash > 0) en.flash = Math.max(0, en.flash - dt);
     if (en.pulse > 0) en.pulse = Math.max(0, en.pulse - dt);
     if (en.z <= 0.5) {
@@ -1989,6 +2100,8 @@ const inJuice = document.getElementById('in-juice');
 const inLane = document.getElementById('in-lane');
 const inBhp = document.getElementById('in-bhp');
 const outBhp = document.getElementById('out-bhp');
+const inHorde = document.getElementById('in-horde');
+const outHorde = document.getElementById('out-horde');
 const inEshot = document.getElementById('in-eshot');
 const outEshot = document.getElementById('out-eshot');
 const inHpRamp = document.getElementById('in-hpramp');
@@ -2034,7 +2147,7 @@ function persistTune() {
   try {
     localStorage.setItem(TUNE_KEY, JSON.stringify({
       sensitivity: CFG.sensitivity, smoothK: CFG.smoothK, clampX: CFG.clampX, touchSmooth, gateFx, marker: markerOn, m2: m2On,
-      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, laneMode, barrierHP, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
+      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, laneMode, barrierHP, hordeDensity, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
     }));
   } catch (_) {}
 }
@@ -2060,6 +2173,8 @@ function loadTune() {
   if (typeof saved.laneMode === 'boolean') laneMode = saved.laneMode;
   const bh = quantize(saved.barrierHP, 15, 150, 5);
   if (bh != null) barrierHP = bh;
+  const hd = quantize(saved.hordeDensity, 0.6, 1.5, 0.1);
+  if (hd != null) hordeDensity = hd;
   const es = quantize(saved.enemyShotDmg, 0, 25, 1);
   if (es != null) enemyShotDmg = es;
   const hr = quantize(saved.hpRamp, 0, 0.30, 0.02);
@@ -2109,6 +2224,8 @@ function syncTuneUi() {
   inLane.checked = laneMode;
   inBhp.value = String(barrierHP);
   outBhp.textContent = String(barrierHP);
+  inHorde.value = String(hordeDensity);
+  outHorde.textContent = hordeDensity.toFixed(1);
   inEshot.value = String(enemyShotDmg);
   outEshot.textContent = String(enemyShotDmg);
   inHpRamp.value = String(hpRamp);
@@ -2258,6 +2375,14 @@ inBhp.addEventListener('input', () => {
   outBhp.textContent = String(v);
   persistTune();
 });
+inHorde.addEventListener('input', () => {
+  const v = quantize(inHorde.value, 0.6, 1.5, 0.1);
+  if (v == null) return;
+  hordeDensity = v;
+  outHorde.textContent = v.toFixed(1);
+  persistTune();
+  if (laneMode && v09On && !gameOver && waveWait <= 0) spawnWave();
+});
 inEshot.addEventListener('input', () => {
   const v = quantize(inEshot.value, 0, 25, 1);
   if (v == null) return;
@@ -2344,6 +2469,7 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   juice = true;
   laneMode = true;
   barrierHP = 40;
+  hordeDensity = 1;
   soundOn = true;
   popVol = 1;
   chimeVol = 1;
@@ -2417,9 +2543,9 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.18\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.19\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
-    text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
+    text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  foes ${foesAlive}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {
       const last = markerLast == null ? '—' : markerLast.toFixed(2) + 's';
       const avg = markerN ? (markerSum / markerN).toFixed(2) + 's' : '—';

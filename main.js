@@ -2672,7 +2672,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.20\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.21\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  foes ${foesAlive}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {

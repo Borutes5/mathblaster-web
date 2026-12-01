@@ -38,12 +38,14 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b2a5b);
 
-// Pitch ~30° down, FOV 60. Height and distance are solved per aspect so the cannon
-// base sits ~12% above the bottom (or just above the home indicator) and x=±4.5
-// at the cannon's near face stays inside 96% of the frame.
+// Pitch ~30° down. FOV defaults to a telephoto 28° (was 60°) and the distance is
+// solved from that FOV so the cannon base sits ~12% above the bottom and x=±4.5
+// at the cannon's near face stays inside 96% of the frame. Narrower FOV pulls the
+// camera back, so back-row balloons shrink much less.
 const PITCH_DOWN = 30 * Math.PI / 180;
 const PITCH_SHALLOW = 18 * Math.PI / 180;
-const VFOV_TAN = Math.tan(30 * Math.PI / 180);
+const CAMERA_FOV_DEFAULT = 28;
+let cameraFov = CAMERA_FOV_DEFAULT;
 const FIT_HALF = 4.5;
 const FIT_NDC = 0.96;
 const WALL_CLEAR_MIN = 120;
@@ -51,7 +53,7 @@ let fittedClear = 0;
 const LABEL_H = 2.25;
 const TARGET_PLANE_PX = 73; // ~40px of ink; digits fill about 55% of the plane
 const _pv = new THREE.Vector3();
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
+const camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEFAULT, 1, 0.1, 400);
 const camHome = new THREE.Vector3();
 function safeBottomPx() {
   const el = document.getElementById('safe-bottom');
@@ -62,12 +64,13 @@ function poseCamera(pitch, w, h) {
   const aspect = w / Math.max(h, 1);
   const gap = Math.max(0.12 * h, safeBottomPx());
   const ndcBase = 2 * (gap / h) - 1;
-  const depthF = (FIT_HALF / FIT_NDC) / (VFOV_TAN * aspect);
+  const fovTan = Math.tan((cameraFov * Math.PI / 180) / 2);
+  const depthF = (FIT_HALF / FIT_NDC) / (fovTan * aspect);
   const depthB = depthF + 0.5 * SIN;
-  const yCamB = ndcBase * depthB * VFOV_TAN;
+  const yCamB = ndcBase * depthB * fovTan;
   const RHS1 = depthF + 0.5 * (SIN + COS);
   const RHS2 = yCamB + 0.5 * SIN;
-  camera.fov = 60;
+  camera.fov = cameraFov;
   camera.aspect = aspect;
   camera.rotation.x = -pitch;
   camera.position.set(0, SIN * RHS1 - COS * RHS2, COS * RHS1 + SIN * RHS2);
@@ -2217,6 +2220,7 @@ const TUNE_KEY = 'mathblaster-tune-v11.1';
 const inSensitivity = document.getElementById('in-sensitivity');
 const inSmoothK = document.getElementById('in-smoothK');
 const inClampX = document.getElementById('in-clampX');
+const inFov = document.getElementById('in-fov');
 const inTouchSmooth = document.getElementById('in-touchSmooth');
 const inGateFx = document.getElementById('in-gateFx');
 const inMarker = document.getElementById('in-marker');
@@ -2259,6 +2263,7 @@ const outWmul = document.getElementById('out-wmul');
 const outSensitivity = document.getElementById('out-sensitivity');
 const outSmoothK = document.getElementById('out-smoothK');
 const outClampX = document.getElementById('out-clampX');
+const outFov = document.getElementById('out-fov');
 const tuneBtn = document.getElementById('tune');
 const tunePanel = document.getElementById('tune-panel');
 
@@ -2276,7 +2281,7 @@ function persistTune() {
   try {
     localStorage.setItem(TUNE_KEY, JSON.stringify({
       sensitivity: CFG.sensitivity, smoothK: CFG.smoothK, clampX: CFG.clampX, touchSmooth, gateFx, marker: markerOn, m2: m2On,
-      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, laneMode, barrierHP, hordeDensity, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
+      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, laneMode, barrierHP, hordeDensity, cameraFov, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
     }));
   } catch (_) {}
 }
@@ -2304,6 +2309,8 @@ function loadTune() {
   if (bh != null) barrierHP = bh;
   const hd = quantize(saved.hordeDensity, 0.6, 1.5, 0.1);
   if (hd != null) hordeDensity = hd;
+  const fov = quantize(saved.cameraFov, 20, 55, 1);
+  if (fov != null) cameraFov = fov;
   const es = quantize(saved.enemyShotDmg, 0, 25, 1);
   if (es != null) enemyShotDmg = es;
   const hr = quantize(saved.hpRamp, 0, 0.30, 0.02);
@@ -2355,6 +2362,8 @@ function syncTuneUi() {
   outBhp.textContent = String(barrierHP);
   inHorde.value = String(hordeDensity);
   outHorde.textContent = hordeDensity.toFixed(1);
+  inFov.value = String(cameraFov);
+  outFov.textContent = cameraFov + '°';
   inEshot.value = String(enemyShotDmg);
   outEshot.textContent = String(enemyShotDmg);
   inHpRamp.value = String(hpRamp);
@@ -2412,6 +2421,14 @@ tunePanel.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
 bindRange(inSensitivity, 'sensitivity', 6, 16, 0.5, outSensitivity);
 bindRange(inSmoothK, 'smoothK', 5, 60, 1, outSmoothK);
 bindRange(inClampX, 'clampX', 2.5, 3.5, 0.1, outClampX);
+inFov.addEventListener('input', () => {
+  const v = quantize(inFov.value, 20, 55, 1);
+  if (v == null) return;
+  cameraFov = v;
+  outFov.textContent = v + '°';
+  persistTune();
+  fitCamera(window.innerWidth, window.innerHeight);
+});
 inTouchSmooth.addEventListener('change', () => {
   touchSmooth = inTouchSmooth.checked;
   moveSamples.length = 0;
@@ -2599,6 +2616,7 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   laneMode = true;
   barrierHP = 40;
   hordeDensity = 1;
+  cameraFov = CAMERA_FOV_DEFAULT;
   soundOn = true;
   popVol = 1;
   chimeVol = 1;
@@ -2611,6 +2629,7 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   waveWait = 0;
   moveSamples.length = 0;
   syncTuneUi();
+  fitCamera(window.innerWidth, window.innerHeight);
   applyM2();
   if (v09On) restartV09();
   else { clearEnemies(); wall.visible = true; hitLabel.visible = true; }
@@ -2672,7 +2691,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.21\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.22\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  foes ${foesAlive}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {

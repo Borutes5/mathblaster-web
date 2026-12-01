@@ -434,6 +434,8 @@ for (let i = 0; i < RING_N; i++) {
 }
 let ringCursor = 0;
 let shake = 0;
+let boomKick = 0;
+let jolt = 0;
 function emitRing(x, y, z, big) {
   const i = ringCursor;
   ringCursor = (ringCursor + 1) % RING_N;
@@ -772,25 +774,96 @@ function shockRingTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const g = c.getContext('2d');
-  const grd = g.createRadialGradient(128, 128, 78, 128, 128, 122);
-  grd.addColorStop(0, 'rgba(255,220,120,0)');
-  grd.addColorStop(0.62, 'rgba(255,214,90,0.2)');
-  grd.addColorStop(0.8, 'rgba(150,246,255,0.95)');
-  grd.addColorStop(1, 'rgba(255,220,120,0)');
+  const grd = g.createRadialGradient(128, 128, 40, 128, 128, 126);
+  grd.addColorStop(0, 'rgba(255,244,210,0)');
+  grd.addColorStop(0.58, 'rgba(255,236,190,0)');
+  grd.addColorStop(0.72, 'rgba(255,250,235,0.98)');
+  grd.addColorStop(0.82, 'rgba(255,186,64,0.9)');
+  grd.addColorStop(0.92, 'rgba(255,72,28,0.72)');
+  grd.addColorStop(1, 'rgba(255,40,16,0)');
   g.fillStyle = grd;
   g.beginPath();
-  g.arc(128, 128, 124, 0, Math.PI * 2);
+  g.arc(128, 128, 126, 0, Math.PI * 2);
   g.fill();
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 const shock = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
-  new THREE.MeshBasicMaterial({ map: shockRingTexture(), transparent: true, depthWrite: false, opacity: 0, color: 0xfff6d0 }));
+  new THREE.MeshBasicMaterial({ map: shockRingTexture(), transparent: true, depthWrite: false, opacity: 0, color: 0xffffff, side: THREE.DoubleSide }));
 shock.visible = false;
+shock.rotation.x = -Math.PI / 2;
 shock.renderOrder = 4;
 scene.add(shock);
 let shockLife = 0;
+const boomCore = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 10),
+  new THREE.MeshBasicMaterial({ color: 0xfff6d2, transparent: true, opacity: 0, depthWrite: false }));
+boomCore.visible = false;
+boomCore.renderOrder = 5;
+scene.add(boomCore);
+let boomCoreLife = 0;
+const BOOM_N = 24;
+const boomLife = new Float32Array(BOOM_N);
+const boomX = new Float32Array(BOOM_N), boomY = new Float32Array(BOOM_N), boomZ = new Float32Array(BOOM_N);
+const boomVX = new Float32Array(BOOM_N), boomVY = new Float32Array(BOOM_N), boomVZ = new Float32Array(BOOM_N);
+const boomRot = new Float32Array(BOOM_N), boomSpin = new Float32Array(BOOM_N);
+const boomBits = new THREE.InstancedMesh(new THREE.BoxGeometry(0.2, 0.08, 0.08),
+  new THREE.MeshBasicMaterial({ color: 0xffffff }), BOOM_N);
+boomBits.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(BOOM_N * 3), 3);
+boomBits.count = 0;
+boomBits.frustumCulled = false;
+boomBits.renderOrder = 5;
+scene.add(boomBits);
+const BOOM_COLORS = [0xfff6c8, 0xffb03a, 0xff4a1a, 0xffffff];
+function emitBoomBits() {
+  for (let i = 0; i < BOOM_N; i++) {
+    const ang = (i / BOOM_N) * Math.PI * 2 + (i % 3) * 0.2;
+    const sp = 5.5 + (i % 4) * 1.6;
+    boomLife[i] = 0.46;
+    boomX[i] = LANE_RIGHT;
+    boomY[i] = 1.05;
+    boomZ[i] = BARRIER_Z;
+    boomVX[i] = Math.cos(ang) * sp;
+    boomVY[i] = 1.1 + (i % 5) * 0.45;
+    boomVZ[i] = Math.sin(ang) * sp * 0.85;
+    boomRot[i] = i * 0.4;
+    boomSpin[i] = (i % 2 ? 1 : -1) * (7 + (i % 4) * 2);
+    _tint.setHex(BOOM_COLORS[i % BOOM_COLORS.length]);
+    boomBits.setColorAt(i, _tint);
+  }
+  if (boomBits.instanceColor) boomBits.instanceColor.needsUpdate = true;
+}
+function updateBoomBits(dt) {
+  let live = 0;
+  for (let i = 0; i < BOOM_N; i++) {
+    if (boomLife[i] > 0) {
+      boomLife[i] -= dt;
+      if (boomLife[i] > 0) {
+        live++;
+        boomX[i] += boomVX[i] * dt;
+        boomY[i] += boomVY[i] * dt;
+        boomZ[i] += boomVZ[i] * dt;
+        boomVY[i] -= 9 * dt;
+        boomRot[i] += boomSpin[i] * dt;
+        const fade = Math.max(0, boomLife[i] / 0.46);
+        _dummy.position.set(boomX[i], boomY[i], -boomZ[i]);
+        _dummy.rotation.set(boomRot[i], boomRot[i] * 0.4, 0);
+        const sc = 0.7 + 0.5 * fade;
+        _dummy.scale.set(sc, sc * 0.55, sc);
+        _dummy.updateMatrix();
+        boomBits.setMatrixAt(i, _dummy.matrix);
+        continue;
+      }
+    }
+    _dummy.position.set(0, -8, 0);
+    _dummy.scale.set(0, 0, 0);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.updateMatrix();
+    boomBits.setMatrixAt(i, _dummy.matrix);
+  }
+  boomBits.count = live > 0 ? BOOM_N : 0;
+  boomBits.instanceMatrix.needsUpdate = true;
+}
 function paintBarrierFace() {
   const g = barrierCtx;
   g.clearRect(0, 0, 256, 256);
@@ -927,6 +1000,10 @@ let wNeg = 35, wDiv = 25, wPlus = 25, wMul = 15;
 let speedRamp = 0.10;
 
 let shooters = 1, cannonLevel = 1, startLevel = 1, cannonFlash = 0;
+let hurtFlash = 0, hurtGlow = 0, dmgPop = 0, dmgPopN = 0;
+const HURT_RED = new THREE.Color(0xff2438);
+const hurtEl = document.getElementById('hurt');
+const dmgPopEl = document.getElementById('dmg-pop');
 let shooterHp = 100, wave = 1, waveWait = 0, gameOver = false, hpFlash = 0, foesAlive = 0;
 let started = false;
 let hpRamp = 0.12, bossWaves = true, juice = true;
@@ -1096,15 +1173,27 @@ function layoutCannons() {
   const lv = v09On ? cannonLevel : 1;
   const s = LEVEL_SCALE[lv - 1];
   const flashK = cannonFlash > 0 ? cannonFlash / 0.18 : 0;
+  const hurtK = hurtFlash > 0 ? hurtFlash / 0.14 : 0;
+  let recoil = 0;
+  if (hurtK > 0) {
+    const u = 1 - hurtK;
+    recoil = u < 0.35 ? u / 0.35 : 1 - (u - 0.35) / 0.65;
+  }
   const xs = cannonXs(n, x);
   for (let i = 0; i < 4; i++) {
     const on = i < n;
     cannons[i].visible = on;
     if (!on) continue;
-    cannons[i].position.set(xs[i], 0, 0);
-    cannons[i].scale.setScalar(s);
+    cannons[i].position.set(xs[i], -0.14 * recoil, 0.06 * recoil);
+    cannons[i].scale.set(s * (1 + 0.1 * recoil), s * (1 - 0.24 * recoil), s * (1 + 0.1 * recoil));
     cannons[i].userData.bodyMat.color.setHex(LEVEL_BODY[lv - 1]);
     cannons[i].userData.muzzleMat.color.setHex(LEVEL_MUZZLE[lv - 1]);
+    if (hurtK > 0) {
+      cannons[i].userData.bodyMat.color.lerp(HURT_RED, Math.min(1, hurtK * 1.15));
+      cannons[i].userData.bodyMat.color.lerp(FLASH_WHITE, hurtK * 0.5);
+      cannons[i].userData.muzzleMat.color.lerp(FLASH_WHITE, Math.min(1, hurtK * 0.9));
+      cannons[i].userData.muzzleMat.color.lerp(HURT_RED, hurtK * 0.35);
+    }
     if (flashK > 0) cannons[i].userData.muzzleMat.color.lerp(FLASH_WHITE, flashK);
   }
   const cx = xs[0] === undefined ? x : (xs[0] + xs[xs.length - 1]) / 2;
@@ -1202,10 +1291,18 @@ function spawnWave() {
   syncEnemyDraw();
 }
 function damageShooter(n) {
-  if (gameOver || !v09On) return;
+  if (gameOver || !v09On || !(n > 0)) return;
   shooterHp = Math.max(0, shooterHp - n);
   hpFlash = 0.28;
-  if (juice && n > 0) shake = Math.min(0.18, Math.max(shake, 0.08));
+  hurtFlash = 0.14;
+  hurtGlow = 0.2;
+  dmgPopN = n;
+  dmgPop = 0.55;
+  playThud();
+  if (juice) {
+    shake = Math.min(0.18, Math.max(shake, 0.12));
+    jolt = Math.max(jolt, 0.12);
+  }
   paintHud();
   if (shooterHp <= 0) {
     gameOver = true;
@@ -1234,6 +1331,9 @@ function restartV09() {
   wave = 1;
   waveWait = 0;
   hpFlash = 0;
+  hurtFlash = 0;
+  hurtGlow = 0;
+  dmgPop = 0;
   clearBullets();
   clearPops();
   clearEnemyShots();
@@ -1254,15 +1354,24 @@ function breakBarrier() {
   barrierWait = 4;
   paintBarrierFace();
   playGlass();
-  playThud();
+  playBoom();
   previewRing.visible = false;
-  if (juice) shake = Math.min(0.18, Math.max(shake, 0.14));
+  if (juice) {
+    shake = Math.min(0.18, Math.max(shake, 0.18));
+    boomKick = Math.max(boomKick, 0.22);
+  }
   showLevelToast(barrierPrize && barrierPrize.text ? 'BOOM! ' + barrierPrize.text : 'BOOM!');
   shock.visible = true;
-  shock.position.set(0, 1.2, -26);
-  shockLife = 0.35;
-  shock.scale.setScalar(0.35);
-  shock.material.opacity = 0.9;
+  shock.position.set(LANE_RIGHT, 0.07, -BARRIER_Z);
+  shockLife = 0.42;
+  shock.scale.setScalar(0.6);
+  shock.material.opacity = 1;
+  boomCore.visible = true;
+  boomCore.position.set(LANE_RIGHT, 1.15, -BARRIER_Z);
+  boomCoreLife = 0.18;
+  boomCore.scale.setScalar(0.25);
+  boomCore.material.opacity = 1;
+  emitBoomBits();
   const doomed = [];
   let boss = null;
   for (let i = 0; i < MAX_E; i++) {
@@ -1463,7 +1572,6 @@ function updateEnemyShots(dt) {
     if (hit) {
       shotOn[i] = 0;
       damageShooter(enemyShotDmg);
-      playThud();
       if (gameOver) break;
       continue;
     }
@@ -1506,11 +1614,19 @@ function updateV09(dt) {
   } else if (barrierFlash > 0) barrierFlash = Math.max(0, barrierFlash - dt);
   if (shockLife > 0) {
     shockLife -= dt;
-    const u = 1 - Math.max(0, shockLife) / 0.35;
-    shock.scale.setScalar(0.35 + u * 4.4);
-    shock.material.opacity = Math.max(0, 1 - u) * 0.9;
+    const u = 1 - Math.max(0, shockLife) / 0.42;
+    shock.scale.setScalar(0.6 + u * 14.8);
+    shock.material.opacity = Math.max(0, (1 - u) * (0.25 + 0.75 * (1 - u)));
     if (shockLife <= 0) shock.visible = false;
   }
+  if (boomCoreLife > 0) {
+    boomCoreLife -= dt;
+    const u = 1 - Math.max(0, boomCoreLife) / 0.18;
+    boomCore.scale.setScalar(0.25 + u * 2.15);
+    boomCore.material.opacity = Math.max(0, 1 - u * u);
+    if (boomCoreLife <= 0) boomCore.visible = false;
+  }
+  updateBoomBits(dt);
   if (gameOver) { syncEnemyDraw(); return; }
   if (waveWait > 0) {
     waveWait -= dt;
@@ -1919,6 +2035,43 @@ function playBossChime() {
       osc.stop(startAt + 0.2);
     }
   } catch (err) { noteAudioError(err); }
+}
+let boomNoise = null;
+function playBoom() {
+  try {
+    if (!audioReady()) return false;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.36)) return false;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(148, futureTime(now, 0));
+    safeExp(osc.frequency, 40, now + 0.24);
+    rampGain(gain.gain, now, 0.46, 0.008, 0.3);
+    osc.connect(gain);
+    gain.connect(masterBus);
+    const startAt = futureTime(now, 0);
+    osc.start(startAt);
+    osc.stop(startAt + 0.34);
+    if (!boomNoise) boomNoise = noiseBuffer(0.18, 1.15);
+    const src = audioCtx.createBufferSource();
+    src.buffer = boomNoise;
+    const lp = audioCtx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(380, startAt);
+    lp.Q.setValueAtTime(0.7, startAt);
+    const nGain = audioCtx.createGain();
+    rampGain(nGain.gain, now, 0.32, 0.006, 0.16);
+    src.connect(lp);
+    lp.connect(nGain);
+    nGain.connect(masterBus);
+    src.start(startAt);
+    src.stop(startAt + 0.2);
+    return true;
+  } catch (err) {
+    noteAudioError(err);
+    return false;
+  }
 }
 function playThud() {
   try {
@@ -2732,7 +2885,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.23\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.24\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  foes ${foesAlive}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {
@@ -2769,6 +2922,18 @@ function frame(now) {
   updateMarker(dt);
   if (hpFlash > 0) hpFlash = Math.max(0, hpFlash - dt);
   if (cannonFlash > 0) cannonFlash = Math.max(0, cannonFlash - dt);
+  if (hurtFlash > 0) hurtFlash = Math.max(0, hurtFlash - dt);
+  if (hurtGlow > 0) hurtGlow = Math.max(0, hurtGlow - dt);
+  if (hurtEl) hurtEl.style.opacity = hurtGlow > 0 ? String(Math.min(1, hurtGlow / 0.2)) : '0';
+  if (dmgPopEl) {
+    if (dmgPop > 0) {
+      dmgPop = Math.max(0, dmgPop - dt);
+      const u = 1 - dmgPop / 0.55;
+      dmgPopEl.textContent = '-' + dmgPopN;
+      dmgPopEl.style.opacity = String(Math.max(0, 1 - u * u));
+      dmgPopEl.style.transform = 'translate(-50%, ' + (-8 - u * 42) + 'px)';
+    } else if (dmgPopEl.style.opacity !== '0') dmgPopEl.style.opacity = '0';
+  }
   if (toastLeft > 0) {
     toastLeft -= dt;
     if (toastLeft <= 0) levelToast.hidden = true;
@@ -2930,11 +3095,20 @@ function frame(now) {
 
   layoutCannons();
   if (shake > 0) shake = Math.max(0, shake - dt);
+  if (boomKick > 0) boomKick = Math.max(0, boomKick - dt);
+  if (jolt > 0) jolt = Math.max(0, jolt - dt);
   camera.position.copy(camHome);
-  if (shake > 0) {
-    const a = shake / 0.1;
-    camera.position.x += Math.sin(time * 68) * 0.07 * a;
-    camera.position.y += Math.cos(time * 51) * 0.045 * a;
+  if (shake > 0 || boomKick > 0 || jolt > 0) {
+    const a = shake > 0 ? Math.min(1.8, shake / 0.1) : 0;
+    const punch = 1 + (boomKick > 0 ? boomKick * 3.2 : 0);
+    let ox = Math.sin(time * 78) * 0.08 * a * punch;
+    let oy = Math.cos(time * 61) * 0.05 * a * punch;
+    if (jolt > 0) {
+      ox += Math.sin(time * 96) * 0.7 * jolt;
+      oy += Math.cos(time * 74) * 0.4 * jolt;
+    }
+    camera.position.x += Math.max(-0.24, Math.min(0.24, ox));
+    camera.position.y += Math.max(-0.16, Math.min(0.16, oy));
   }
   renderer.render(scene, camera);
 

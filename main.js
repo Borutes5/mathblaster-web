@@ -214,11 +214,14 @@ scene.add(hpBar);
 
 // Enemies: one InstancedMesh per tier so a full board (~48) stays one draw each.
 const MAX_E = 64;
-const TIER_R = [0.3, 0.4, 0.55];
-const TIER_HP = [1, 3, 8];
-const TIER_LEAK = [5, 10, 25];
-const TIER_SLOW = [1, 1, 0.8];
-const TIER_COLOR = [new THREE.Color(0x3d8cff), new THREE.Color(0xffd24a), new THREE.Color(0xff4b4b)];
+const TIER_R = [0.3, 0.4, 0.55, 1.21];
+const TIER_HP = [1, 3, 8, 40];
+const TIER_LEAK = [5, 10, 25, 40];
+const TIER_SLOW = [1, 1, 0.8, 0.6];
+const TIER_COLOR = [
+  new THREE.Color(0x3d8cff), new THREE.Color(0xffd24a), new THREE.Color(0xff4b4b),
+  new THREE.Color(0xc41d6a),
+];
 const FLASH_WHITE = new THREE.Color(0xffffff);
 const _dummy = new THREE.Object3D();
 const _tint = new THREE.Color();
@@ -279,7 +282,7 @@ function makeTierMesh(color) {
   scene.add(mesh);
   return mesh;
 }
-const tierMesh = [makeTierMesh(0x3d8cff), makeTierMesh(0xffd24a), makeTierMesh(0xff4b4b)];
+const tierMesh = [makeTierMesh(0x3d8cff), makeTierMesh(0xffd24a), makeTierMesh(0xff4b4b), makeTierMesh(0xc41d6a)];
 function digitTexture(n) {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 160;
@@ -306,8 +309,13 @@ for (let d = 1; d <= 8; d++) {
 }
 const enemies = [];
 for (let i = 0; i < MAX_E; i++) {
-  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1 });
+  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false });
 }
+const bossBarMat = new THREE.MeshBasicMaterial({ color: 0xff5d8a });
+const bossBar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 0.05), bossBarMat);
+bossBar.visible = false;
+bossBar.renderOrder = 2;
+scene.add(bossBar);
 
 // Thin rubber strips. One instanced pool, reused; nothing allocated when a balloon bursts.
 const POP_N = 256;
@@ -368,9 +376,10 @@ function emitRing(x, y, z, big) {
   m.userData.big = big ? 1 : 0;
 }
 function emitShreds(x, y, z, tier) {
-  const n = tier === 2 ? 8 : tier === 1 ? 6 : 5;
-  const speed = tier === 2 ? 7.2 : 5.5;
-  const big = tier === 2 ? 1.15 : tier === 1 ? 0.85 : 0.65;
+  const n = tier >= 3 ? 14 : tier === 2 ? 8 : tier === 1 ? 6 : 5;
+  const speed = tier >= 3 ? 8.2 : tier === 2 ? 7.2 : 5.5;
+  const big = tier >= 3 ? 1.7 : tier === 2 ? 1.15 : tier === 1 ? 0.85 : 0.65;
+  const lift = tier >= 3 ? 1.45 : tier === 2 ? 1.2 : 1;
   for (let k = 0; k < n; k++) {
     const i = popCursor;
     popCursor = (popCursor + 1) % POP_N;
@@ -378,7 +387,7 @@ function emitShreds(x, y, z, tier) {
     popLife[i] = POP_LIFE;
     popX[i] = x; popY[i] = y; popZ[i] = z;
     popVX[i] = Math.cos(ang) * speed * (0.85 + (k % 3) * 0.12);
-    popVY[i] = (0.35 + (k % 3) * 0.4) * (tier === 2 ? 1.2 : 1);
+    popVY[i] = (0.35 + (k % 3) * 0.4) * lift;
     popVZ[i] = Math.sin(ang) * speed * 0.9;
     popSpin[i] = (k % 2 ? 1 : -1) * (8 + (k % 3) * 2);
     popRot[i] = k * 0.9;
@@ -429,10 +438,16 @@ function burstBalloon(en) {
   const s = TIER_R[en.tier] * (en.popFrom || 1);
   const y = s * 1.25;
   emitShreds(en.x, y, -en.z, en.tier);
-  emitRing(en.x, y, -en.z + 0.12, en.tier === 2);
+  emitRing(en.x, y, -en.z + 0.12, en.tier >= 2);
   emitFlash(en.x, y, -en.z + 0.18, s);
-  if (en.tier === 2) shake = 0.1;
-  playPop(en.tier);
+  if (en.tier === 3) {
+    shake = 0.16;
+    playPop(2);
+    playBossChime();
+  } else {
+    if (en.tier === 2) shake = 0.1;
+    playPop(en.tier);
+  }
 }
 function updatePops(dt) {
   let slot = 0;
@@ -554,6 +569,9 @@ let speedRamp = 0.10;
 
 let shooters = 1, cannonLevel = 1, startLevel = 1, cannonFlash = 0;
 let shooterHp = 100, wave = 1, waveWait = 0, gameOver = false, hpFlash = 0, foesAlive = 0;
+let hpRamp = 0.12, bossWaves = true;
+function hpScaleFor(w) { return 1 + Math.max(0, w - 1) * hpRamp; }
+function scaledHp(base) { return Math.max(1, Math.ceil(base * hpScaleFor(wave))); }
 const banner = document.getElementById('banner');
 function showBanner(text, over) {
   banner.textContent = text;
@@ -716,23 +734,25 @@ function mixAt(w) {
   return { s: 0.85 + (0.60 - 0.85) * t, m: 0.15 + (0.30 - 0.15) * t, l: 0.10 * t };
 }
 function waveSpeed() {
-  return Math.min(6, enemySpeed + speedRamp * Math.max(0, wave - 1));
+  return Math.min(7.5, enemySpeed + speedRamp * Math.max(0, wave - 1));
 }
 function clearEnemies() {
   for (let i = 0; i < MAX_E; i++) {
     const en = enemies[i];
-    en.active = false; en.pop = 0; en.flash = 0;
+    en.active = false; en.pop = 0; en.flash = 0; en.boss = false;
   }
   foesAlive = 0;
   panelAlive = false;
   panel.visible = false;
+  bossBar.visible = false;
   for (let i = 0; i < SHARDS; i++) { shardLife[i] = 0; shardMeshes[i].visible = false; }
-  for (let t = 0; t < 3; t++) tierMesh[t].count = 0;
+  for (let t = 0; t < tierMesh.length; t++) tierMesh[t].count = 0;
   for (let d = 0; d < 8; d++) digitMesh[d].count = 0;
 }
 function spawnWave() {
   clearEnemies();
-  const rows = waveRows(wave);
+  const bossWave = bossWaves && wave % 5 === 0;
+  const rows = bossWave ? Math.max(2, Math.floor(waveRows(wave) / 2)) : waveRows(wave);
   const mix = mixAt(wave);
   const rnd = (() => {
     let a = (wave * 9973 + 17) >>> 0;
@@ -753,11 +773,18 @@ function spawnWave() {
       if (u > mix.s + mix.m) tier = 2;
       else if (u > mix.s) tier = 1;
       const en = enemies[n++];
-      en.active = true; en.pop = 0; en.flash = 0;
-      en.tier = tier; en.maxHp = TIER_HP[tier]; en.hp = en.maxHp;
+      en.active = true; en.pop = 0; en.flash = 0; en.boss = false;
+      en.tier = tier; en.maxHp = scaledHp(TIER_HP[tier]); en.hp = en.maxHp;
       en.x = xs[i];
       en.z = zFront + r;
     }
+  }
+  if (bossWave && n < MAX_E) {
+    const en = enemies[n++];
+    en.active = true; en.pop = 0; en.flash = 0; en.boss = true;
+    en.tier = 3; en.maxHp = scaledHp(40); en.hp = en.maxHp;
+    en.x = 0;
+    en.z = zFront + rows;
   }
   foesAlive = n;
   panelAlive = true;
@@ -846,9 +873,10 @@ function updateShards(dt) {
   }
 }
 function syncEnemyDraw() {
-  const counts = [0, 0, 0];
+  const counts = [0, 0, 0, 0];
   const digits = [0, 0, 0, 0, 0, 0, 0, 0];
   const h = window.innerHeight || 932;
+  let boss = null;
   for (let i = 0; i < MAX_E; i++) {
     const en = enemies[i];
     if (!en.active || !v09On) continue;
@@ -880,6 +908,7 @@ function syncEnemyDraw() {
     mesh.setMatrixAt(slot, _dummy.matrix);
     _tint.copy(TIER_COLOR[en.tier]).lerp(FLASH_WHITE, en.pop > 0 ? 0.55 : Math.min(1, en.flash / 0.12));
     mesh.setColorAt(slot, _tint);
+    if (en.boss) boss = en;
     if (hpNumbers && en.pop <= 0 && en.hp >= 1 && en.hp <= 8) {
       const px = Math.abs(screenY(0, -en.z, h) - screenY(1, -en.z, h)) || 1;
       const worldH = Math.min(0.72, Math.max(0.42, 18 / px));
@@ -892,11 +921,17 @@ function syncEnemyDraw() {
       digitMesh[en.hp - 1].setMatrixAt(dslot, _dummy.matrix);
     }
   }
-  for (let t = 0; t < 3; t++) {
+  for (let t = 0; t < tierMesh.length; t++) {
     tierMesh[t].count = counts[t];
     tierMesh[t].instanceMatrix.needsUpdate = true;
     if (tierMesh[t].instanceColor) tierMesh[t].instanceColor.needsUpdate = true;
   }
+  if (boss && boss.pop <= 0) {
+    const br = TIER_R[3] * (0.7 + 0.3 * (boss.hp / boss.maxHp));
+    bossBar.visible = true;
+    bossBar.position.set(boss.x, br * 2.35, -boss.z);
+    bossBar.scale.x = Math.max(0.04, boss.hp / boss.maxHp);
+  } else bossBar.visible = false;
   for (let d = 0; d < 8; d++) {
     digitMesh[d].count = hpNumbers && v09On ? digits[d] : 0;
     digitMesh[d].instanceMatrix.needsUpdate = true;
@@ -1185,6 +1220,29 @@ function playLevelChime(up) {
   osc.stop(now + (up ? 0.24 : 0.18));
   harm.stop(now + (up ? 0.24 : 0.18));
 }
+function playBossChime() {
+  if (!soundOn || !audioCtx || !masterBus || audioCtx.state !== 'running') return;
+  if (audioVoices >= 8) return;
+  const now = audioCtx.currentTime;
+  audioVoices++;
+  const notes = [523, 659, 784];
+  let lead = null;
+  for (let i = 0; i < notes.length; i++) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const t = now + i * 0.07;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(notes[i], t);
+    osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.02, t + 0.16);
+    rampGain(gain.gain, t, 0.22, 0.012, 0.18);
+    osc.connect(gain);
+    gain.connect(masterBus);
+    osc.start(t);
+    osc.stop(t + 0.2);
+    if (i === notes.length - 1) lead = osc;
+  }
+  lead.onended = () => { audioVoices = Math.max(0, audioVoices - 1); };
+}
 const CHIME_PARTIALS = [
   { f: 523, peak: 0.090, decay: 0.45 },
   { f: 1052, peak: 0.045, decay: 0.35 },
@@ -1471,6 +1529,9 @@ const inMarker = document.getElementById('in-marker');
 const inM2 = document.getElementById('in-m2');
 const inV09 = document.getElementById('in-v09');
 const inHpNum = document.getElementById('in-hpnum');
+const inBoss = document.getElementById('in-boss');
+const inHpRamp = document.getElementById('in-hpramp');
+const outHpRamp = document.getElementById('out-hpramp');
 const inSound = document.getElementById('in-sound');
 const inSlevel = document.getElementById('in-slevel');
 const outSlevel = document.getElementById('out-slevel');
@@ -1512,7 +1573,7 @@ function persistTune() {
   try {
     localStorage.setItem(TUNE_KEY, JSON.stringify({
       sensitivity: CFG.sensitivity, smoothK: CFG.smoothK, clampX: CFG.clampX, touchSmooth, gateFx, marker: markerOn, m2: m2On,
-      v09: v09On, hpNumbers, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
+      v09: v09On, hpNumbers, bossWaves, hpRamp, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
     }));
   } catch (_) {}
 }
@@ -1532,6 +1593,9 @@ function loadTune() {
   if (typeof saved.m2 === 'boolean') m2On = saved.m2;
   if (typeof saved.v09 === 'boolean') v09On = saved.v09;
   hpNumbers = saved.hpNumbers === true;
+  if (typeof saved.bossWaves === 'boolean') bossWaves = saved.bossWaves;
+  const hr = quantize(saved.hpRamp, 0, 0.30, 0.02);
+  if (hr != null) hpRamp = hr;
   if (typeof saved.sound === 'boolean') soundOn = saved.sound;
   const pv = quantize(saved.popVol, 0, 2, 0.1);
   const cv = quantize(saved.chimeVol, 0, 2, 0.1);
@@ -1571,6 +1635,9 @@ function syncTuneUi() {
   inM2.checked = m2On;
   inV09.checked = v09On;
   inHpNum.checked = hpNumbers;
+  inBoss.checked = bossWaves;
+  inHpRamp.value = String(hpRamp);
+  outHpRamp.textContent = hpRamp.toFixed(2);
   inSound.checked = soundOn;
   inPopVol.value = String(popVol);
   outPopVol.textContent = popVol.toFixed(1);
@@ -1685,6 +1752,18 @@ inHpNum.addEventListener('change', () => {
   syncEnemyTags();
   persistTune();
 });
+inBoss.addEventListener('change', () => {
+  bossWaves = inBoss.checked;
+  persistTune();
+  paintHud();
+});
+inHpRamp.addEventListener('input', () => {
+  const v = quantize(inHpRamp.value, 0, 0.30, 0.02);
+  if (v == null) return;
+  hpRamp = v;
+  outHpRamp.textContent = v.toFixed(2);
+  persistTune();
+});
 inSound.addEventListener('change', () => {
   soundOn = inSound.checked;
   if (soundOn) unlockAudio();
@@ -1749,6 +1828,8 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   panelHits = PANEL_HITS_DEFAULT;
   wNeg = 35; wDiv = 25; wPlus = 25; wMul = 15;
   hpNumbers = false;
+  bossWaves = true;
+  hpRamp = 0.12;
   soundOn = true;
   popVol = 1;
   chimeVol = 1;
@@ -1822,9 +1903,9 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.14\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.15\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
-    text += `\nwave ${wave}  HP ${shooterHp}\nL${cannonLevel} x${shooters}  pool ${count}`;
+    text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {
       const last = markerLast == null ? '—' : markerLast.toFixed(2) + 's';
       const avg = markerN ? (markerSum / markerN).toFixed(2) + 's' : '—';

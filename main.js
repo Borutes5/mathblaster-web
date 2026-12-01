@@ -309,13 +309,65 @@ for (let d = 1; d <= 8; d++) {
 }
 const enemies = [];
 for (let i = 0; i < MAX_E; i++) {
-  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false });
+  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false, tele: 0, shotCd: 0 });
 }
 const bossBarMat = new THREE.MeshBasicMaterial({ color: 0xff5d8a });
 const bossBar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 0.05), bossBarMat);
 bossBar.visible = false;
 bossBar.renderOrder = 2;
 scene.add(bossBar);
+const SHOT_N = 8;
+const SHOT_SPEED = 8.5;
+const shotOn = new Uint8Array(SHOT_N);
+const shotX = new Float32Array(SHOT_N);
+const shotZ = new Float32Array(SHOT_N);
+const shotVX = new Float32Array(SHOT_N);
+const shotMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.16, 10, 8),
+  new THREE.MeshBasicMaterial({ color: 0xff6418 }), SHOT_N);
+shotMesh.count = 0;
+shotMesh.frustumCulled = false;
+shotMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(shotMesh);
+const TELE_GLOW = new THREE.Color(0xffb15a);
+let largeCd = 0;
+let enemyFire = true, enemyShotDmg = 8;
+function shotCap() { return Math.min(6, 3 + Math.floor(Math.max(0, wave - 1) / 8)); }
+function liveShots() {
+  let n = 0;
+  for (let i = 0; i < SHOT_N; i++) if (shotOn[i]) n++;
+  return n;
+}
+function spawnEnemyShot(x, z, vx) {
+  if (liveShots() >= shotCap()) return false;
+  for (let i = 0; i < SHOT_N; i++) {
+    if (shotOn[i]) continue;
+    shotOn[i] = 1;
+    shotX[i] = x;
+    shotZ[i] = z;
+    shotVX[i] = vx;
+    return true;
+  }
+  return false;
+}
+function clearEnemyShots() {
+  shotOn.fill(0);
+  shotMesh.count = 0;
+  largeCd = 0;
+}
+function syncEnemyShots() {
+  let slot = 0;
+  for (let i = 0; i < SHOT_N; i++) {
+    if (!shotOn[i]) continue;
+    _dummy.position.set(shotX[i], 0.55, -shotZ[i]);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.scale.setScalar(1);
+    _dummy.updateMatrix();
+    shotMesh.setMatrixAt(slot, _dummy.matrix);
+    slot++;
+  }
+  shotMesh.count = slot;
+  shotMesh.instanceMatrix.needsUpdate = true;
+}
 
 // Thin rubber strips. One instanced pool, reused; nothing allocated when a balloon bursts.
 const POP_N = 256;
@@ -739,7 +791,7 @@ function waveSpeed() {
 function clearEnemies() {
   for (let i = 0; i < MAX_E; i++) {
     const en = enemies[i];
-    en.active = false; en.pop = 0; en.flash = 0; en.boss = false;
+    en.active = false; en.pop = 0; en.flash = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
   }
   foesAlive = 0;
   panelAlive = false;
@@ -773,7 +825,7 @@ function spawnWave() {
       if (u > mix.s + mix.m) tier = 2;
       else if (u > mix.s) tier = 1;
       const en = enemies[n++];
-      en.active = true; en.pop = 0; en.flash = 0; en.boss = false;
+      en.active = true; en.pop = 0; en.flash = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
       en.tier = tier; en.maxHp = scaledHp(TIER_HP[tier]); en.hp = en.maxHp;
       en.x = xs[i];
       en.z = zFront + r;
@@ -781,7 +833,7 @@ function spawnWave() {
   }
   if (bossWave && n < MAX_E) {
     const en = enemies[n++];
-    en.active = true; en.pop = 0; en.flash = 0; en.boss = true;
+    en.active = true; en.pop = 0; en.flash = 0; en.boss = true; en.tele = 0; en.shotCd = 1.6;
     en.tier = 3; en.maxHp = scaledHp(40); en.hp = en.maxHp;
     en.x = 0;
     en.z = zFront + rows;
@@ -838,6 +890,7 @@ function restartV09() {
   hpFlash = 0;
   clearBullets();
   clearPops();
+  clearEnemyShots();
   spawnWave();
   paintHud();
 }
@@ -907,6 +960,10 @@ function syncEnemyDraw() {
     _dummy.updateMatrix();
     mesh.setMatrixAt(slot, _dummy.matrix);
     _tint.copy(TIER_COLOR[en.tier]).lerp(FLASH_WHITE, en.pop > 0 ? 0.55 : Math.min(1, en.flash / 0.12));
+    if (en.tele > 0) {
+      const pulse = 0.45 + 0.55 * Math.sin(animT * 26);
+      _tint.lerp(TELE_GLOW, pulse);
+    }
     mesh.setColorAt(slot, _tint);
     if (en.boss) boss = en;
     if (hpNumbers && en.pop <= 0 && en.hp >= 1 && en.hp <= 8) {
@@ -950,12 +1007,70 @@ function tickBalloonPops(dt) {
     }
   }
 }
+function updateEnemyFire(dt) {
+  if (!enemyFire) return;
+  if (largeCd > 0) largeCd = Math.max(0, largeCd - dt);
+  let large = null;
+  for (let i = 0; i < MAX_E; i++) {
+    const en = enemies[i];
+    if (!en.active || en.pop > 0) continue;
+    if (en.tele > 0) {
+      en.tele -= dt;
+      if (en.tele <= 0) {
+        en.tele = 0;
+        if (en.boss) {
+          spawnEnemyShot(en.x - 0.18, en.z, -1.15);
+          spawnEnemyShot(en.x + 0.18, en.z, 1.15);
+        } else spawnEnemyShot(en.x, en.z, 0);
+      }
+      continue;
+    }
+    if (en.boss) {
+      en.shotCd -= dt;
+      if (en.shotCd <= 0 && liveShots() < shotCap()) {
+        en.tele = 0.45;
+        en.shotCd = 3.2;
+      }
+    } else if (en.tier === 2 && !large) large = en;
+  }
+  if (large && largeCd <= 0 && liveShots() < shotCap()) {
+    large.tele = 0.45;
+    largeCd = 2.8;
+  }
+}
+function updateEnemyShots(dt) {
+  const xs = cannonXs(v09On ? shooters : 1, x);
+  for (let i = 0; i < SHOT_N; i++) {
+    if (!shotOn[i]) continue;
+    shotX[i] += shotVX[i] * dt;
+    shotZ[i] -= SHOT_SPEED * dt;
+    let hit = false;
+    if (shotZ[i] <= 0.75) {
+      for (let c = 0; c < xs.length; c++) {
+        if (Math.abs(shotX[i] - xs[c]) <= 0.42) { hit = true; break; }
+      }
+    }
+    if (hit) {
+      shotOn[i] = 0;
+      damageShooter(enemyShotDmg);
+      playThud();
+      if (gameOver) break;
+      continue;
+    }
+    if (shotZ[i] <= 0) shotOn[i] = 0;
+  }
+  syncEnemyShots();
+}
 function updateV09(dt) {
   animT += dt;
   updateShards(dt);
   updatePops(dt);
   if (!v09On) return;
   tickBalloonPops(dt);
+  if (!gameOver) {
+    updateEnemyFire(dt);
+    updateEnemyShots(dt);
+  }
   if (gameOver) { syncEnemyDraw(); return; }
   if (waveWait > 0) {
     waveWait -= dt;
@@ -1242,6 +1357,23 @@ function playBossChime() {
     if (i === notes.length - 1) lead = osc;
   }
   lead.onended = () => { audioVoices = Math.max(0, audioVoices - 1); };
+}
+function playThud() {
+  if (!soundOn || !audioCtx || !masterBus || audioCtx.state !== 'running') return;
+  if (audioVoices >= 8) return;
+  const now = audioCtx.currentTime;
+  audioVoices++;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(150, now);
+  osc.frequency.exponentialRampToValueAtTime(72, now + 0.1);
+  rampGain(gain.gain, now, 0.16, 0.008, 0.12);
+  osc.connect(gain);
+  gain.connect(masterBus);
+  osc.start(now);
+  osc.stop(now + 0.14);
+  osc.onended = () => { audioVoices = Math.max(0, audioVoices - 1); };
 }
 const CHIME_PARTIALS = [
   { f: 523, peak: 0.090, decay: 0.45 },
@@ -1530,6 +1662,9 @@ const inM2 = document.getElementById('in-m2');
 const inV09 = document.getElementById('in-v09');
 const inHpNum = document.getElementById('in-hpnum');
 const inBoss = document.getElementById('in-boss');
+const inEfire = document.getElementById('in-efire');
+const inEshot = document.getElementById('in-eshot');
+const outEshot = document.getElementById('out-eshot');
 const inHpRamp = document.getElementById('in-hpramp');
 const outHpRamp = document.getElementById('out-hpramp');
 const inSound = document.getElementById('in-sound');
@@ -1573,7 +1708,7 @@ function persistTune() {
   try {
     localStorage.setItem(TUNE_KEY, JSON.stringify({
       sensitivity: CFG.sensitivity, smoothK: CFG.smoothK, clampX: CFG.clampX, touchSmooth, gateFx, marker: markerOn, m2: m2On,
-      v09: v09On, hpNumbers, bossWaves, hpRamp, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
+      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
     }));
   } catch (_) {}
 }
@@ -1594,6 +1729,9 @@ function loadTune() {
   if (typeof saved.v09 === 'boolean') v09On = saved.v09;
   hpNumbers = saved.hpNumbers === true;
   if (typeof saved.bossWaves === 'boolean') bossWaves = saved.bossWaves;
+  if (typeof saved.enemyFire === 'boolean') enemyFire = saved.enemyFire;
+  const es = quantize(saved.enemyShotDmg, 0, 25, 1);
+  if (es != null) enemyShotDmg = es;
   const hr = quantize(saved.hpRamp, 0, 0.30, 0.02);
   if (hr != null) hpRamp = hr;
   if (typeof saved.sound === 'boolean') soundOn = saved.sound;
@@ -1636,6 +1774,9 @@ function syncTuneUi() {
   inV09.checked = v09On;
   inHpNum.checked = hpNumbers;
   inBoss.checked = bossWaves;
+  inEfire.checked = enemyFire;
+  inEshot.value = String(enemyShotDmg);
+  outEshot.textContent = String(enemyShotDmg);
   inHpRamp.value = String(hpRamp);
   outHpRamp.textContent = hpRamp.toFixed(2);
   inSound.checked = soundOn;
@@ -1757,6 +1898,20 @@ inBoss.addEventListener('change', () => {
   persistTune();
   paintHud();
 });
+inEfire.addEventListener('change', () => {
+  enemyFire = inEfire.checked;
+  if (!enemyFire) {
+    for (let i = 0; i < MAX_E; i++) enemies[i].tele = 0;
+  }
+  persistTune();
+});
+inEshot.addEventListener('input', () => {
+  const v = quantize(inEshot.value, 0, 25, 1);
+  if (v == null) return;
+  enemyShotDmg = v;
+  outEshot.textContent = String(v);
+  persistTune();
+});
 inHpRamp.addEventListener('input', () => {
   const v = quantize(inHpRamp.value, 0, 0.30, 0.02);
   if (v == null) return;
@@ -1830,6 +1985,8 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   hpNumbers = false;
   bossWaves = true;
   hpRamp = 0.12;
+  enemyFire = true;
+  enemyShotDmg = 8;
   soundOn = true;
   popVol = 1;
   chimeVol = 1;
@@ -1903,7 +2060,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.15\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.16\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {

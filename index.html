@@ -55,7 +55,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.15</div>
+<div id="hud">v0.16</div>
 <div id="actions">
   <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel">TUNE</button>
   <button id="toggle" type="button">FPS</button>
@@ -104,6 +104,10 @@
   <label class="tune-check"><input id="in-v09" type="checkbox" checked> v0.9 enemies</label>
   <label class="tune-check"><input id="in-hpnum" type="checkbox"> HP numbers</label>
   <label class="tune-check"><input id="in-boss" type="checkbox" checked> Boss waves</label>
+  <label class="tune-check"><input id="in-efire" type="checkbox" checked> Enemy fire</label>
+  <label>Enemy shot dmg <output id="out-eshot">8</output>
+    <input id="in-eshot" type="range" min="0" max="25" step="1" value="8">
+  </label>
   <label class="tune-check"><input id="in-sound" type="checkbox" checked> Sound</label>
   <label>Pop vol <output id="out-popvol">1.0</output>
     <input id="in-popvol" type="range" min="0" max="2" step="0.1" value="1">

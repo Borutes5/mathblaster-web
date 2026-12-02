@@ -86,7 +86,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.25</div>
+<div id="hud">v0.26</div>
 <div id="actions">
   <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel">TUNE</button>
   <button id="toggle" type="button">FPS</button>
@@ -109,6 +109,9 @@
   </label>
   <label>Hits to break <output id="out-phits">15</output>
     <input id="in-phits" type="range" min="5" max="40" step="1" value="15">
+  </label>
+  <label>Cannon HP <output id="out-chp">10</output>
+    <input id="in-chp" type="range" min="6" max="20" step="1" value="10">
   </label>
   <label>Barrier HP <output id="out-bhp">40</output>
     <input id="in-bhp" type="range" min="15" max="150" step="5" value="40">
@@ -174,7 +177,7 @@
 <div id="start">
   <div class="card">
     <h1>BoopBoom</h1>
-    <p class="meta"><span id="start-ver">v0.25</span><span id="start-best" hidden>Best Wave <b id="start-best-n">0</b></span></p>
+    <p class="meta"><span id="start-ver">v0.26</span><span id="start-best" hidden>Best Wave <b id="start-best-n">0</b></span></p>
     <button id="start-play" type="button">TAP TO START</button>
   </div>
 </div>

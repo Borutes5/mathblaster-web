@@ -698,6 +698,12 @@ const RAIL_BAD = [
   { id: '-2', text: '-2', good: false },
   { id: 'div2', text: '÷2', good: false },
 ];
+const OPENING_RAIL = [
+  { id: '+1', text: '+1', good: true },
+  { id: '+1', text: '+1', good: true },
+  { id: '-1', text: '-1', good: false },
+  { id: 'x2', text: 'x2', good: true },
+];
 function makeDivider(x) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 43),
     new THREE.MeshBasicMaterial({ color: 0x9fefff }));
@@ -1006,6 +1012,7 @@ const hurtEl = document.getElementById('hurt');
 const dmgPopEl = document.getElementById('dmg-pop');
 let shooterHp = 100, wave = 1, waveWait = 0, gameOver = false, hpFlash = 0, foesAlive = 0;
 let started = false;
+let tuneOpen = false;
 let hpRamp = 0.12, bossWaves = true, juice = true;
 let popped = 0, bestWave = 0;
 const BEST_KEY = 'mathblaster-best-wave';
@@ -1278,7 +1285,10 @@ function spawnWave() {
   hideAllPanels();
   if (laneMode) {
     const zs = [15, 22, 29, 36];
-    for (let i = 0; i < 4; i++) placePanel(panels[i], LANE_LEFT, zs[i], railType(i, wave));
+    for (let i = 0; i < 4; i++) {
+      const type = wave === 1 ? OPENING_RAIL[i] : railType(i, wave);
+      placePanel(panels[i], LANE_LEFT, zs[i], type);
+    }
     armBarrier();
   } else {
     barrierAlive = false;
@@ -2604,6 +2614,7 @@ tuneBtn.addEventListener('click', (e) => {
   const open = tunePanel.hasAttribute('hidden');
   if (open) tunePanel.removeAttribute('hidden');
   else tunePanel.setAttribute('hidden', '');
+  tuneOpen = open;
   tuneBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
 });
 tunePanel.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
@@ -2885,7 +2896,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.24\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.25\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  HP ${shooterHp}  foes ${foesAlive}  Best: W${bestWave}\nL${cannonLevel} x${shooters}  pool ${count}`;
     if (markerOn) {
@@ -2912,6 +2923,19 @@ function paintHud() {
 
 function frame(now) {
   let dt = (now - last) / 1000; last = now;
+  if (tuneOpen) {
+    layoutCannons();
+    camera.position.copy(camHome);
+    renderer.render(scene, camera);
+    const frameDt = Math.min(Math.max(dt, 0), 0.05);
+    fpsFrames++; fpsTime += frameDt; worstAcc = Math.max(worstAcc, frameDt * 1000);
+    if (fpsTime >= 0.5) {
+      fps = fpsFrames / fpsTime; worstMs = worstAcc; fpsFrames = 0; fpsTime = 0; worstAcc = 0;
+      paintHud();
+    }
+    requestAnimationFrame(frame);
+    return;
+  }
   if (dt > 0.1) dt = 0.1; // tab switch / hitch guard
   time += dt;
 

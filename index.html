@@ -36,7 +36,9 @@
   #tune-reset, #reset-hits { font:600 12px ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
     border:1px solid rgba(160,200,255,.4); border-radius:6px; padding:6px 10px; touch-action:manipulation; }
   #reset-hits { display:block; width:100%; margin-top:6px; }
-  #audio-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  #tune-panel details { margin-top:8px; border-top:1px solid rgba(160,200,255,.28); padding-top:4px; }
+  #tune-panel summary { font:700 12px/1.4 ui-monospace, Menlo, monospace; color:#9fd0ff; padding:4px 0 8px; cursor:pointer; }
+  #audio-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:6px 0 8px; }
   #audio-state, #audio-result { margin:0; font:600 11px/1.3 ui-monospace, Menlo, monospace; color:rgba(207,230,255,.85); }
   #test-sound { font:700 11px ui-monospace, Menlo, monospace; color:#061018; background:#d7fff0;
     border:0; border-radius:6px; padding:5px 8px; touch-action:manipulation; }
@@ -84,70 +86,12 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.24</div>
+<div id="hud">v0.25</div>
 <div id="actions">
   <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel">TUNE</button>
   <button id="toggle" type="button">FPS</button>
 </div>
 <div id="tune-panel" hidden>
-  <label>Sensitivity <output id="out-sensitivity">11</output>
-    <input id="in-sensitivity" type="range" min="6" max="16" step="0.5" value="11">
-  </label>
-  <label>Smoothing (lower = more glide) <output id="out-smoothK">30</output>
-    <input id="in-smoothK" type="range" min="5" max="60" step="1" value="30">
-  </label>
-  <label>Edge clamp <output id="out-clampX">3.5</output>
-    <input id="in-clampX" type="range" min="2.5" max="3.5" step="0.1" value="3.5">
-  </label>
-  <label>Camera FOV <output id="out-fov">28°</output>
-    <input id="in-fov" type="range" min="20" max="55" step="1" value="28">
-  </label>
-  <label>Base speed <output id="out-espeed">4.0</output>
-    <input id="in-espeed" type="range" min="0.5" max="8" step="0.1" value="4">
-  </label>
-  <label>Speed ramp <output id="out-ramp">0.10</output>
-    <input id="in-ramp" type="range" min="0" max="1" step="0.05" value="0.10">
-  </label>
-  <label>HP ramp <output id="out-hpramp">0.12</output>
-    <input id="in-hpramp" type="range" min="0" max="0.30" step="0.02" value="0.12">
-  </label>
-  <label>Hits to break <output id="out-phits">15</output>
-    <input id="in-phits" type="range" min="5" max="40" step="1" value="15">
-  </label>
-  <label>-1 weight <output id="out-wneg">35</output>
-    <input id="in-wneg" type="range" min="0" max="100" step="1" value="35">
-  </label>
-  <label>÷2 weight <output id="out-wdiv">25</output>
-    <input id="in-wdiv" type="range" min="0" max="100" step="1" value="25">
-  </label>
-  <label>+1 weight <output id="out-wplus">25</output>
-    <input id="in-wplus" type="range" min="0" max="100" step="1" value="25">
-  </label>
-  <label>x2 weight <output id="out-wmul">15</output>
-    <input id="in-wmul" type="range" min="0" max="100" step="1" value="15">
-  </label>
-  <div id="tune-foot">
-    <label class="tune-check"><input id="in-touchSmooth" type="checkbox"> Touch smoothing</label>
-    <button id="tune-reset" type="button">Reset</button>
-  </div>
-  <label class="tune-check"><input id="in-gateFx" type="checkbox" checked> Gate FX</label>
-  <label class="tune-check"><input id="in-marker" type="checkbox"> Marker</label>
-  <label class="tune-check"><input id="in-m2" type="checkbox"> M2 gates</label>
-  <label class="tune-check"><input id="in-v09" type="checkbox" checked> v0.9 enemies</label>
-  <label class="tune-check"><input id="in-hpnum" type="checkbox"> HP numbers</label>
-  <label class="tune-check"><input id="in-boss" type="checkbox" checked> Boss waves</label>
-  <label class="tune-check"><input id="in-efire" type="checkbox" checked> Enemy fire</label>
-  <label class="tune-check"><input id="in-juice" type="checkbox" checked> Juice</label>
-  <label class="tune-check"><input id="in-lane" type="checkbox" checked> 3-Lane mode</label>
-  <label>Barrier HP <output id="out-bhp">40</output>
-    <input id="in-bhp" type="range" min="15" max="150" step="5" value="40">
-  </label>
-  <label>Horde density <output id="out-horde">1.0</output>
-    <input id="in-horde" type="range" min="0.6" max="1.5" step="0.1" value="1">
-  </label>
-  <label>Enemy shot dmg <output id="out-eshot">8</output>
-    <input id="in-eshot" type="range" min="0" max="25" step="1" value="8">
-  </label>
   <label class="tune-check"><input id="in-sound" type="checkbox" checked> Sound</label>
   <label>Pop vol <output id="out-popvol">1.0</output>
     <input id="in-popvol" type="range" min="0" max="2" step="0.1" value="1">
@@ -155,21 +99,82 @@
   <label>Chime vol <output id="out-chimevol">1.0</output>
     <input id="in-chimevol" type="range" min="0" max="2" step="0.1" value="1">
   </label>
-  <label>Start level <output id="out-slevel">1</output>
-    <input id="in-slevel" type="range" min="1" max="3" step="1" value="1">
-  </label>
-  <button id="reset-hits" type="button">Reset hits</button>
   <div id="audio-row">
     <div id="audio-state">Audio: none</div>
     <button id="test-sound" type="button">Test Sound</button>
     <div id="audio-result"></div>
   </div>
+  <label>Camera FOV <output id="out-fov">28°</output>
+    <input id="in-fov" type="range" min="20" max="55" step="1" value="28">
+  </label>
+  <label>Hits to break <output id="out-phits">15</output>
+    <input id="in-phits" type="range" min="5" max="40" step="1" value="15">
+  </label>
+  <label>Barrier HP <output id="out-bhp">40</output>
+    <input id="in-bhp" type="range" min="15" max="150" step="5" value="40">
+  </label>
+  <label>Horde density <output id="out-horde">1.0</output>
+    <input id="in-horde" type="range" min="0.6" max="1.5" step="0.1" value="1">
+  </label>
+  <label class="tune-check"><input id="in-efire" type="checkbox" checked> Enemy fire</label>
+  <details id="tune-advanced">
+    <summary>Advanced</summary>
+    <label>Sensitivity <output id="out-sensitivity">11</output>
+      <input id="in-sensitivity" type="range" min="6" max="16" step="0.5" value="11">
+    </label>
+    <label>Smoothing (lower = more glide) <output id="out-smoothK">30</output>
+      <input id="in-smoothK" type="range" min="5" max="60" step="1" value="30">
+    </label>
+    <label>Edge clamp <output id="out-clampX">3.5</output>
+      <input id="in-clampX" type="range" min="2.5" max="3.5" step="0.1" value="3.5">
+    </label>
+    <label>Base speed <output id="out-espeed">4.0</output>
+      <input id="in-espeed" type="range" min="0.5" max="8" step="0.1" value="4">
+    </label>
+    <label>Speed ramp <output id="out-ramp">0.10</output>
+      <input id="in-ramp" type="range" min="0" max="1" step="0.05" value="0.10">
+    </label>
+    <label>HP ramp <output id="out-hpramp">0.12</output>
+      <input id="in-hpramp" type="range" min="0" max="0.30" step="0.02" value="0.12">
+    </label>
+    <label>-1 weight <output id="out-wneg">35</output>
+      <input id="in-wneg" type="range" min="0" max="100" step="1" value="35">
+    </label>
+    <label>÷2 weight <output id="out-wdiv">25</output>
+      <input id="in-wdiv" type="range" min="0" max="100" step="1" value="25">
+    </label>
+    <label>+1 weight <output id="out-wplus">25</output>
+      <input id="in-wplus" type="range" min="0" max="100" step="1" value="25">
+    </label>
+    <label>x2 weight <output id="out-wmul">15</output>
+      <input id="in-wmul" type="range" min="0" max="100" step="1" value="15">
+    </label>
+    <label>Enemy shot dmg <output id="out-eshot">8</output>
+      <input id="in-eshot" type="range" min="0" max="25" step="1" value="8">
+    </label>
+    <label>Start level <output id="out-slevel">1</output>
+      <input id="in-slevel" type="range" min="1" max="3" step="1" value="1">
+    </label>
+    <div id="tune-foot">
+      <label class="tune-check"><input id="in-touchSmooth" type="checkbox"> Touch smoothing</label>
+      <button id="tune-reset" type="button">Reset</button>
+    </div>
+    <label class="tune-check"><input id="in-gateFx" type="checkbox" checked> Gate FX</label>
+    <label class="tune-check"><input id="in-marker" type="checkbox"> Marker</label>
+    <label class="tune-check"><input id="in-m2" type="checkbox"> M2 gates</label>
+    <label class="tune-check"><input id="in-v09" type="checkbox" checked> v0.9 enemies</label>
+    <label class="tune-check"><input id="in-hpnum" type="checkbox"> HP numbers</label>
+    <label class="tune-check"><input id="in-boss" type="checkbox" checked> Boss waves</label>
+    <label class="tune-check"><input id="in-juice" type="checkbox" checked> Juice</label>
+    <label class="tune-check"><input id="in-lane" type="checkbox" checked> 3-Lane mode</label>
+    <button id="reset-hits" type="button">Reset hits</button>
+  </details>
 </div>
 <div id="safe-bottom" aria-hidden="true"></div>
 <div id="start">
   <div class="card">
     <h1>BoopBoom</h1>
-    <p class="meta"><span id="start-ver">v0.24</span><span id="start-best" hidden>Best Wave <b id="start-best-n">0</b></span></p>
+    <p class="meta"><span id="start-ver">v0.25</span><span id="start-best" hidden>Best Wave <b id="start-best-n">0</b></span></p>
     <button id="start-play" type="button">TAP TO START</button>
   </div>
 </div>

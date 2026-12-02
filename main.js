@@ -10,10 +10,10 @@ const CFG = {
   fireRate: 8,            // shots per second
   muzzleZ: 0.7,
   bulletSpeed: 25,
-  bulletLife: 2.2,         // 25 u/s still clears the wall at z=40 with margin
+  bulletLife: 3.4,         // 25 u/s still reaches the far gate on the long runway
   bulletRadius: 0.15,     // diameter 0.3
   gate: { x: 1.75, y: 1, z: 12, w: 3.5, h: 2, d: 0.2, multiplier: 2, spread: 0.35 },
-  track: { width: 8, zMin: -1, zMax: 42 }, // short pad behind the cannon, wall at z=40
+  track: { width: 8, zMin: -2, zMax: 92 }, // long runway, far gate near z=84
   maxBullets: 512,
 };
 
@@ -42,8 +42,9 @@ scene.background = new THREE.Color(0x0b2a5b);
 // solved from that FOV so the cannon base sits ~12% above the bottom and x=±4.5
 // at the cannon's near face stays inside 96% of the frame. Narrower FOV pulls the
 // camera back, so back-row balloons shrink much less.
-const PITCH_DOWN = 30 * Math.PI / 180;
+const PITCH_DOWN = 36 * Math.PI / 180;
 const PITCH_SHALLOW = 18 * Math.PI / 180;
+const PITCH_STEEP = 50 * Math.PI / 180;
 const CAMERA_FOV_DEFAULT = 28;
 let cameraFov = CAMERA_FOV_DEFAULT;
 const FIT_HALF = 4.5;
@@ -94,6 +95,18 @@ function fitCamera(w, h) {
   const clear = wallClearPx();
   let pitch = PITCH_DOWN;
   poseCamera(pitch, w, h);
+  const farTop = () => screenY(wallH, -wallZ, h);
+  if (farTop() > clear + 48) {
+    let lo = pitch, hi = PITCH_STEEP;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      poseCamera(mid, w, h);
+      if (farTop() > clear + 28) lo = mid;
+      else hi = mid;
+    }
+    pitch = lo;
+    poseCamera(pitch, w, h);
+  }
   if (screenY(1.25 + LABEL_H / 2, zFront, h) < clear) {
     let lo = PITCH_SHALLOW, hi = pitch;
     for (let i = 0; i < 10; i++) {
@@ -166,25 +179,86 @@ for (const sx of [-1, 1]) {
     new THREE.Vector3(sx * CFG.track.width / 2, 0.01, -CFG.track.zMax)]);
   scene.add(new THREE.Line(geo, edgeMat));
 }
+const railMat = new THREE.MeshLambertMaterial({ color: 0x7eb6dc });
+for (const side of [-1, 1]) {
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 90), railMat);
+  rail.position.set(side * 4.4, 0.16, -42);
+  scene.add(rail);
+  for (let z = 0; z <= 84; z += 8) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.16), railMat);
+    post.position.set(side * 4.4, 0.28, -z);
+    scene.add(post);
+  }
+}
+const cityA = new THREE.MeshLambertMaterial({ color: 0x12386e });
+const cityB = new THREE.MeshLambertMaterial({ color: 0x1b4e88 });
+const cityGlow = new THREE.MeshBasicMaterial({ color: 0x8fd8ff });
+for (let i = 0; i < 8; i++) {
+  const z = 6 + i * 10;
+  const h = 1.8 + (i % 5) * 0.75;
+  for (const side of [-1, 1]) {
+    const w = 1.15 + (i % 2) * 0.35;
+    const x = side * (5.7 + (i % 3) * 0.4);
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(w, h, 1.35), i % 2 ? cityB : cityA);
+    tower.position.set(x, h / 2, -z);
+    scene.add(tower);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.07, 0.16), cityGlow);
+    cap.position.set(x, h - 0.08, -z);
+    scene.add(cap);
+  }
+}
+const gateGlow = new THREE.MeshBasicMaterial({ color: 0x1f78b4, transparent: true, opacity: 0.9 });
+const defense = new THREE.Group();
+function defensePillar(x) {
+  const p = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.62, 0.36), new THREE.MeshLambertMaterial({ color: 0x14386a }));
+  p.position.set(x, 0.31, 0);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.4, 0.04), gateGlow);
+  strip.position.set(x, 0.36, 0.2);
+  defense.add(p, strip);
+}
+defensePillar(-3.7);
+defensePillar(3.7);
+const lintel = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.18, 0.32), new THREE.MeshLambertMaterial({ color: 0x1a4d88 }));
+lintel.position.set(0, 0.66, 0);
+const gateBase = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.16, 0.4), new THREE.MeshLambertMaterial({ color: 0x0e2848 }));
+gateBase.position.set(0, 0.08, 0);
+const gateCore = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.28, 0.06), gateGlow);
+gateCore.position.set(0, 0.36, 0.2);
+defense.add(lintel, gateBase, gateCore);
+defense.position.set(0, 0, 0.95);
+scene.add(defense);
+let gateFlash = 0;
 
 // Narrow cannon: body + barrel + lit muzzle, so four of them stay separate.
 const CANNON_W = 0.32;
 const CANNON_GAP = 0.45; // centre spacing; four cannons span about 1.7 of the 8-wide track
 function makeCannon() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(CANNON_W, 0.46, 0.4),
-    new THREE.MeshLambertMaterial({ color: 0xf7f9ff }));
-  body.position.set(0, 0.23, 0.02);
-  body.add(new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry), new THREE.LineBasicMaterial({ color: 0x142033 })));
-  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.46),
-    new THREE.MeshLambertMaterial({ color: 0x243044 }));
-  barrel.position.set(0, 0.32, -0.32); // toward the enemies (three.js -z)
-  const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.08),
-    new THREE.MeshBasicMaterial({ color: 0x8ef6ff }));
-  muzzle.position.set(0, 0.32, -0.58);
-  g.add(body, barrel, muzzle);
-  g.userData.bodyMat = body.material;
-  g.userData.muzzleMat = muzzle.material;
+  const bodyMat = new THREE.MeshLambertMaterial({ color: 0xb7c6d8 });
+  const muzzleMat = new THREE.MeshBasicMaterial({ color: 0x7ef6ff });
+  const metal = new THREE.MeshLambertMaterial({ color: 0x24364c });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.3, 0.46), bodyMat);
+  body.position.set(0, 0.32, 0.02);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.08), muzzleMat);
+  stripe.position.set(0, 0.42, 0.16);
+  const cheekL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.28), metal);
+  cheekL.position.set(-0.16, 0.32, 0);
+  const cheekR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.28), metal);
+  cheekR.position.set(0.16, 0.32, 0);
+  const barrels = new THREE.Group();
+  const barrelL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.5), metal);
+  barrelL.position.set(-0.07, 0.38, -0.26);
+  const barrelR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.5), metal);
+  barrelR.position.set(0.07, 0.38, -0.26);
+  const muzzleL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.08), muzzleMat);
+  muzzleL.position.set(-0.07, 0.38, -0.54);
+  const muzzleR = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.08), muzzleMat);
+  muzzleR.position.set(0.07, 0.38, -0.54);
+  barrels.add(barrelL, barrelR, muzzleL, muzzleR);
+  g.add(body, stripe, cheekL, cheekR, barrels);
+  g.userData.bodyMat = bodyMat;
+  g.userData.muzzleMat = muzzleMat;
+  g.userData.barrels = barrels;
   scene.add(g);
   return g;
 }
@@ -196,6 +270,15 @@ const LEVEL_MUZZLE = [0x8ef6ff, 0xffcc33, 0xd946ef];
 const LEVEL_BOLT_COLOR = [0xb8f7ff, 0xffd56a, 0xe879f9].map((hex) => new THREE.Color(hex));
 const cannons = [makeCannon(), makeCannon(), makeCannon(), makeCannon()];
 for (let i = 1; i < 4; i++) cannons[i].visible = false;
+const sled = new THREE.Group();
+const sledDeck = new THREE.Mesh(new THREE.BoxGeometry(1, 0.08, 0.72), new THREE.MeshLambertMaterial({ color: 0x16385e }));
+sledDeck.position.y = 0.04;
+const sledRim = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.035, 0.8),
+  new THREE.MeshBasicMaterial({ color: 0x7ef6ff, transparent: true, opacity: 0.32 }));
+sledRim.position.y = 0.015;
+sled.add(sledDeck, sledRim);
+scene.add(sled);
+let muzzleKick = 0;
 
 // Live-unit count floating just above the cannon. Texture updates at most 10/s.
 const unitCanvas = document.createElement('canvas');
@@ -585,7 +668,7 @@ function clearPops() {
 }
 
 // Glass upgrade panel. No frame, no hit counter: the label is the operation, cracks show damage.
-const PANEL_HITS_DEFAULT = 15;
+const PANEL_HITS_DEFAULT = 10;
 const PANEL_OPS = [
   { id: '-1', text: '-1', good: false },
   { id: 'div2', text: '÷2', good: false },
@@ -742,9 +825,10 @@ const OPENING_RAIL = [
   { id: 'x2', text: 'x2', good: true },
 ];
 function makeDivider(x) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 43),
+  const len = 88;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, len),
     new THREE.MeshBasicMaterial({ color: 0x9fefff }));
-  m.position.set(x, 0.04, -20.5);
+  m.position.set(x, 0.05, -len / 2 + 4);
   m.visible = false;
   scene.add(m);
   return m;
@@ -1324,18 +1408,43 @@ function layoutCannons() {
     if (flashK > 0) cannons[i].userData.muzzleMat.color.lerp(FLASH_WHITE, flashK);
   }
   hpBar.visible = false;
+  const kick = muzzleKick > 0 ? muzzleKick / 0.08 : 0;
   for (let i = 0; i < 4; i++) {
     const on = i < n && v09On;
     cannonBars[i].visible = on;
+    const barrels = cannons[i].userData.barrels;
+    if (barrels) barrels.position.z = on ? 0.1 * kick : 0;
     if (!on) continue;
     const ratio = cannonMax[i] > 0 ? Math.max(0, cannonHp[i] / cannonMax[i]) : 0;
-    cannonBars[i].position.set(xs[i], 0.02, 0.28);
+    cannonBars[i].position.set(xs[i], 0.01, 0.42);
     cannonBars[i].scale.set(Math.max(0.08, ratio), 1, 1);
     cannonBarMats[i].color.copy(ratio > 0.35 ? HP_OK : HP_RED);
   }
+  const span = n <= 1 ? 0.78 : ((xs[n - 1] - xs[0]) + 0.62);
+  const mid = xs.length ? (xs[0] + xs[n - 1]) / 2 : x;
+  sled.visible = v09On && n > 0;
+  sled.position.set(mid, 0, 0.08);
+  sledDeck.scale.x = span;
+  sledRim.scale.x = span * 1.04;
+  sledRim.material.opacity = shield > 0 ? 0.9 : 0.28;
   unitLabel.visible = !v09On;
 }
 function waveRows(w) { return Math.min(8, 6 + Math.floor((w - 1) / 5)); }
+function hordePlan(w) {
+  const d = hordeDensity;
+  if (w <= 1) return { count: Math.max(24, Math.round(40 * d)), eliteP: 0.04, eliteCap: 2, boss: false, cols: 5, gap: 2.05 };
+  if (w === 2) return { count: Math.round(55 * d), eliteP: 0.17, eliteCap: Math.max(1, Math.round(55 * d * 0.18)), boss: false, cols: 6, gap: 1.7 };
+  if (w === 3) return { count: Math.round(70 * d), eliteP: 0.24, eliteCap: 40, boss: false, cols: 6, gap: 1.45 };
+  if (w === 4) return { count: Math.round(82 * d), eliteP: 0.3, eliteCap: 50, boss: false, cols: 7, gap: 1.25 };
+  return {
+    count: Math.min(150, Math.round((90 + (w - 4) * 5) * d)),
+    eliteP: 0.28,
+    eliteCap: 60,
+    boss: !!(bossWaves && w % 5 === 0),
+    cols: 7,
+    gap: 1.15,
+  };
+}
 function mixAt(w) {
   const t = Math.min(1, Math.max(0, (w - 1) / 14));
   return { s: 0.78 + (0.55 - 0.78) * t, m: 0.14 + (0.25 - 0.14) * t, l: 0.08 + 0.12 * t };
@@ -1357,9 +1466,10 @@ function clearEnemies() {
 }
 function spawnWave() {
   clearEnemies();
-  const bossWave = bossWaves && wave % 5 === 0;
-  const fullRows = laneMode ? laneRowsFor(wave) : waveRows(wave);
-  const rows = bossWave ? (laneMode ? Math.max(8, Math.round(fullRows * 0.7)) : Math.max(2, Math.floor(waveRows(wave) / 2))) : fullRows;
+  const plan = hordePlan(wave);
+  const bossWave = plan.boss;
+  const fullRows = laneMode ? Math.ceil(plan.count / plan.cols) : waveRows(wave);
+  const rows = bossWave && !laneMode ? Math.max(2, Math.floor(waveRows(wave) / 2)) : fullRows;
   const mix = mixAt(wave);
   const rnd = (() => {
     let a = (wave * 9973 + 17) >>> 0;
@@ -1368,17 +1478,28 @@ function spawnWave() {
       return a / 4294967296;
     };
   })();
-  const rowGap = laneMode ? 0.62 : 1;
-  const zFront = 40 - (rows - 1) * rowGap;
+  const rowGap = laneMode ? plan.gap : 1;
+  const zFront = (laneMode ? 74 : 40) - (rows - 1) * rowGap;
   let n = 0;
+  let elites = 0;
   for (let r = 0; r < rows; r++) {
     const stagger = r % 2 === 1;
-    const xs = laneMode ? laneXs(stagger) : (stagger ? [-2.8, -1.4, 0, 1.4, 2.8] : [-3.5, -2.1, -0.7, 0.7, 2.1, 3.5]);
+    const rowN = laneMode ? Math.min(plan.cols, plan.count - n) : (stagger ? 5 : 6);
+    const xs = laneMode ? (() => {
+      const left = stagger ? -0.82 : -1.05, right = 3.4;
+      const out = [];
+      const step = rowN <= 1 ? 0 : (right - left) / (rowN - 1);
+      for (let k = 0; k < rowN; k++) out.push(left + k * step);
+      return out;
+    })() : (stagger ? [-2.8, -1.4, 0, 1.4, 2.8] : [-3.5, -2.1, -0.7, 0.7, 2.1, 3.5]);
     const count = xs.length;
     for (let i = 0; i < count && n < MAX_E; i++) {
       const u = rnd();
       let tier = 0;
-      if (laneMode && r < rows * 0.4) {
+      if (laneMode) {
+        if (u < plan.eliteP && elites < plan.eliteCap && r > 0) { tier = 2; elites++; }
+        else if (u < plan.eliteP + 0.12) tier = 1;
+      } else if (r < rows * 0.4) {
         const smallCut = Math.min(0.96, mix.s + 0.12);
         if (u > smallCut + mix.m * 0.65) tier = 2;
         else if (u > smallCut) tier = 1;
@@ -1401,7 +1522,7 @@ function spawnWave() {
     const en = enemies[n++];
     en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = true; en.tele = 0; en.shotCd = 1.6;
     en.tier = 3; en.maxHp = enemyMaxHp(3); en.hp = en.maxHp; en.spdMul = 1;
-    en.x = 0;
+    en.x = laneMode ? 1.2 : 0;
     en.z = zFront + rows * rowGap;
   }
   foesAlive = n;
@@ -1788,6 +1909,7 @@ function updateV09(dt) {
     if (en.z <= 0.5) {
       en.active = false;
       foesAlive--;
+      gateFlash = 0.22;
       damageShooter(TIER_LEAK[en.tier]);
       if (gameOver) { syncEnemyDraw(); return; }
     }
@@ -2423,7 +2545,7 @@ function updateGatePunch(dt) {
 }
 
 // Target wall: full track width, sitting on y=0, far end of the longer track (Unity z=40).
-const wallW = 8, wallH = 2.5, wallD = 0.6, wallZ = 40;
+const wallW = 8, wallH = 2.5, wallD = 0.6, wallZ = 84;
 const WALL_BASE = new THREE.Color(0x8ebbe8);
 const WALL_FLASH = new THREE.Color(0xffffff);
 const wallMat = new THREE.MeshBasicMaterial({ color: WALL_BASE });
@@ -3042,7 +3164,7 @@ function resetHits() {
 }
 function paintHud() {
   if (!hudOn) return;
-    let text = `v0.26\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+    let text = `v0.27\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     let hpBits = '';
     for (let i = 0; i < shooters; i++) hpBits += (hpBits ? ' ' : '') + Math.max(0, cannonHp[i]);
@@ -3095,6 +3217,7 @@ function frame(now) {
   if (hpFlash > 0) hpFlash = Math.max(0, hpFlash - dt);
   if (cannonFlash > 0) cannonFlash = Math.max(0, cannonFlash - dt);
   if (hurtFlash > 0) hurtFlash = Math.max(0, hurtFlash - dt);
+  if (muzzleKick > 0) muzzleKick = Math.max(0, muzzleKick - dt);
   if (hurtGlow > 0) hurtGlow = Math.max(0, hurtGlow - dt);
   if (hurtEl) hurtEl.style.opacity = hurtGlow > 0 ? String(Math.min(1, hurtGlow / 0.2)) : '0';
   if (dmgPopEl) {
@@ -3123,6 +3246,7 @@ function frame(now) {
       const xs = cannonXs(n, x);
       for (let s = 0; s < n; s++) {
         spawn(xs[s], CFG.muzzleZ + CFG.bulletSpeed * fireAcc, fireAcc, 0, v09On ? cannonLevel : 1);
+        muzzleKick = 0.08;
       }
       shots++;
     }
@@ -3213,6 +3337,15 @@ function frame(now) {
   updateGatePunch(dt);
 
   // Wall flash (~80 ms). Reuses the material colour and scale; nothing allocated per hit.
+  if (gateFlash > 0) {
+    gateFlash = Math.max(0, gateFlash - dt);
+    const k = gateFlash / 0.22;
+    gateGlow.color.setHex(0x1f78b4).lerp(WALL_FLASH, k);
+    gateGlow.opacity = 0.75 + 0.25 * k;
+  } else if (gateGlow.opacity !== 0.9) {
+    gateGlow.color.setHex(0x1f78b4);
+    gateGlow.opacity = 0.9;
+  }
   if (wallFlash > 0) {
     wallFlash = Math.max(0, wallFlash - dt);
     const k = wallFlash / 0.08;

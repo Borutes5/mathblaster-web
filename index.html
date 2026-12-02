@@ -15,9 +15,9 @@
     -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; position:fixed; inset:0; }
   canvas#game { display:block; width:100vw; height:100vh; height:100dvh; touch-action:none; }
   #hud { position:fixed; top:calc(env(safe-area-inset-top) + 8px); left:calc(env(safe-area-inset-left) + 8px);
-    max-width:min(280px, calc(100vw - 130px));
-    font:600 13px/1.35 ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
-    border:1px solid rgba(160,200,255,.4); border-radius:6px; padding:5px 8px; white-space:pre-wrap; pointer-events:none; z-index:2; }
+    max-width:calc(100vw - 168px);
+    font:600 12px/1.3 ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
+    border:1px solid rgba(160,200,255,.4); border-radius:6px; padding:4px 7px; white-space:pre-wrap; pointer-events:none; z-index:2; }
   #actions { position:fixed; top:calc(env(safe-area-inset-top) + 8px); right:calc(env(safe-area-inset-right) + 8px);
     display:flex; gap:6px; z-index:6; touch-action:manipulation; }
   #actions button { font:600 13px ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
@@ -86,7 +86,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.26</div>
+<div id="hud">v0.27</div>
 <div id="actions">
   <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel">TUNE</button>
   <button id="toggle" type="button">FPS</button>
@@ -107,8 +107,8 @@
   <label>Camera FOV <output id="out-fov">28°</output>
     <input id="in-fov" type="range" min="20" max="55" step="1" value="28">
   </label>
-  <label>Hits to break <output id="out-phits">15</output>
-    <input id="in-phits" type="range" min="5" max="40" step="1" value="15">
+  <label>Hits to break <output id="out-phits">10</output>
+    <input id="in-phits" type="range" min="5" max="40" step="1" value="10">
   </label>
   <label>Cannon HP <output id="out-chp">10</output>
     <input id="in-chp" type="range" min="6" max="20" step="1" value="10">
@@ -177,7 +177,7 @@
 <div id="start">
   <div class="card">
     <h1>BoopBoom</h1>
-    <p class="meta"><span id="start-ver">v0.26</span><span id="start-best" hidden>Best Wave <b id="start-best-n">0</b></span></p>
+    <p class="meta"><span id="start-ver">v0.27</span><span id="start-best" hidden>Best Wave <b id="start-best-n">0</b></span></p>
     <button id="start-play" type="button">TAP TO START</button>
   </div>
 </div>

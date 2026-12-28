@@ -155,11 +155,11 @@ export function pickStandardTier(wave, row, rows, u, plan, elites, laneMode) {
 
 export function pickArchetype(wave, row, u, state) {
   const rates = archetypeRates(wave);
-  if (row === 0 && wave <= 2) return ARCH.STANDARD;
   if (u < rates.rusher && state.rushers < rates.rusherCap) {
     state.rushers++;
     return ARCH.RUSHER;
   }
+  if (row === 0 && wave <= 2) return ARCH.STANDARD;
   if (u < rates.rusher + rates.armored && state.armored < rates.armoredCap && row > 0) {
     state.armored++;
     return ARCH.ARMORED;

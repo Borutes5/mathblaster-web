@@ -18,7 +18,7 @@
     -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; position:fixed; inset:0; }
   canvas#game { display:block; width:100vw; height:100vh; height:100dvh; touch-action:none; }
   #hud { position:fixed; top:calc(env(safe-area-inset-top) + 8px); left:calc(env(safe-area-inset-left) + 8px);
-    box-sizing:border-box; max-width:calc(100vw - 168px);
+    box-sizing:border-box; max-width:min(148px, calc(50vw - 78px));
     font:700 13px/1.35 ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
     border:1px solid rgba(160,200,255,.4); border-radius:8px; padding:6px 8px; white-space:pre-wrap; pointer-events:none; z-index:2; }
   #actions { position:fixed; top:calc(env(safe-area-inset-top) + 8px); right:calc(env(safe-area-inset-right) + 8px);
@@ -59,15 +59,21 @@
   #banner.boss { top:calc(env(safe-area-inset-top) + 96px); transform:translate(-50%, 0);
     font:800 16px/1.2 system-ui, sans-serif; letter-spacing:0.08em;
     color:#ffd0e4; border-color:rgba(255,140,180,.7); background:rgba(48,10,28,.78); padding:8px 14px; }
-  #wave-banner { position:fixed; left:50%; top:calc(env(safe-area-inset-top) + 108px); transform:translateX(-50%);
-    z-index:3; pointer-events:none; max-width:min(240px, calc(100vw - 176px)); text-align:center;
-    font:800 15px/1.15 ui-monospace, Menlo, monospace; letter-spacing:0.08em; color:#e7f6ff;
-    background:rgba(5,20,45,.78); border:1px solid rgba(160,200,255,.5); border-radius:8px;
-    padding:6px 12px; opacity:0; transition:opacity .28s ease; }
+  #wave-banner { position:fixed; left:50%; top:calc(env(safe-area-inset-top) + 14px); transform:translateX(-50%);
+    z-index:3; pointer-events:none; max-width:min(140px, calc(100vw - 292px)); text-align:center;
+    font:800 12px/1.15 ui-monospace, Menlo, monospace; letter-spacing:0.04em; color:#e7f6ff;
+    background:rgba(5,20,45,.82); border:1px solid rgba(160,200,255,.5); border-radius:8px;
+    padding:7px 8px; opacity:0; transition:opacity .28s ease; white-space:nowrap; }
   #wave-banner.show { opacity:1; }
   #wave-banner.fade { opacity:0; }
   #wave-banner.boss { color:#ffd0e4; border-color:rgba(255,140,180,.7); background:rgba(48,10,28,.8); }
   #wave-banner[hidden] { display:none; }
+  #boss-hud { position:fixed; left:50%; top:calc(env(safe-area-inset-top) + 108px); transform:translateX(-50%);
+    z-index:3; pointer-events:none; display:flex; gap:3px; padding:4px 6px;
+    background:rgba(5,20,45,.72); border:1px solid rgba(255,140,180,.45); border-radius:7px; }
+  #boss-hud[hidden] { display:none; }
+  #boss-hud i { display:block; width:16px; height:8px; border-radius:2px; background:#4a2030; overflow:hidden; }
+  #boss-hud i b { display:block; height:100%; width:0; background:#ff5d8a; }
   #level-toast { position:fixed; left:50%; bottom:32%; transform:translateX(-50%); z-index:5;
     pointer-events:none; font:900 28px/1 system-ui, sans-serif; color:#fff; letter-spacing:0.04em;
     text-shadow: -2px -2px 0 #061018, 2px -2px 0 #061018, -2px 2px 0 #061018, 2px 2px 0 #061018, 0 3px 0 #061018; }
@@ -199,12 +205,13 @@
   <div class="card">
     <h1>BoopBoom</h1>
     <p class="meta"><span id="start-ver">v0.29</span></p>
-    <p class="bests" id="start-best" hidden><span>Best Wave <b id="start-best-n">0</b></span><span>Best Score <b id="start-best-score">0</b></span></p>
+    <p class="bests" id="start-best"><span>Best Wave <b id="start-best-n">0</b></span><span>Best Score <b id="start-best-score">0</b></span></p>
     <button id="start-play" type="button">TAP TO START</button>
   </div>
 </div>
 <div id="banner" hidden></div>
 <div id="wave-banner" hidden></div>
+<div id="boss-hud" hidden></div>
 <div id="gameover" hidden>
   <div class="card">
     <h2>Game Over</h2>

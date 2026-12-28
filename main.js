@@ -450,9 +450,9 @@ function boltHitsEnemy(px, z0, z1, en) {
 const ARMOR_INTACT = new THREE.Color(0xd7e6f4);
 const ARMOR_CRACK = new THREE.Color(0x8ea0b4);
 const ARMOR_BREAK = new THREE.Color(0x5c6774);
-const RUSHER_TINT = new THREE.Color(0x7dffc4);
+const RUSHER_TINT = new THREE.Color(0x5dff9a);
 const armorMesh = new THREE.InstancedMesh(
-  new THREE.TorusGeometry(1.16, 0.085, 6, 18),
+  new THREE.TorusGeometry(1.22, 0.13, 7, 20),
   new THREE.MeshPhongMaterial({
     color: 0xd5e4f2, specular: 0xffffff, shininess: 90,
     emissive: 0x8aa4c0, emissiveIntensity: 0.2,
@@ -484,7 +484,7 @@ function chevronTexture() {
   return t;
 }
 const chevronMesh = new THREE.InstancedMesh(
-  new THREE.PlaneGeometry(0.42, 0.42),
+  new THREE.PlaneGeometry(0.56, 0.56),
   new THREE.MeshBasicMaterial({ map: chevronTexture(), transparent: true, depthWrite: false }),
   MAX_E,
 );
@@ -508,26 +508,29 @@ for (let i = 0; i < BOSS_SEGMENTS; i++) {
   scene.add(m);
   bossSegs.push(m);
 }
+const bossHud = document.getElementById('boss-hud');
+if (bossHud && !bossHud.childElementCount) {
+  for (let i = 0; i < BOSS_SEGMENTS; i++) {
+    const cell = document.createElement('i');
+    cell.appendChild(document.createElement('b'));
+    bossHud.appendChild(cell);
+  }
+}
 function hideBossBar() {
   bossBarBg.visible = false;
   for (let i = 0; i < bossSegs.length; i++) bossSegs[i].visible = false;
+  if (bossHud) bossHud.hidden = true;
 }
 function syncBossBar(boss) {
-  const br = TIER_R[3] * (0.7 + 0.3 * (boss.hp / boss.maxHp));
-  const y = br * 2.42;
   const fill = bossSegmentFill(boss.hp, boss.maxHp, BOSS_SEGMENTS);
-  bossBarBg.visible = true;
-  bossBarBg.position.set(boss.x, y, -boss.z);
-  const span = 2.4;
-  const gap = 0.04;
-  const w = (span - gap * (BOSS_SEGMENTS - 1)) / BOSS_SEGMENTS;
-  const x0 = boss.x - span / 2 + w / 2;
-  for (let i = 0; i < BOSS_SEGMENTS; i++) {
-    const m = bossSegs[i];
-    m.visible = true;
-    m.position.set(x0 + i * (w + gap), y, -boss.z + 0.01);
-    m.scale.set(Math.max(0.08, fill[i]), 1, 1);
-    m.material = fill[i] > 0.02 ? bossSegOn : bossSegOff;
+  bossBarBg.visible = false;
+  for (let i = 0; i < bossSegs.length; i++) bossSegs[i].visible = false;
+  if (!bossHud) return;
+  bossHud.hidden = false;
+  const cells = bossHud.children;
+  for (let i = 0; i < cells.length; i++) {
+    const bar = cells[i].firstElementChild;
+    if (bar) bar.style.width = Math.round(Math.max(0, fill[i]) * 100) + '%';
   }
 }
 const SHOT_N = 8;
@@ -1817,7 +1820,7 @@ function syncEnemyDraw() {
     _dummy.updateMatrix();
     mesh.setMatrixAt(slot, _dummy.matrix);
     _tint.copy(TIER_COLOR[en.tier]).lerp(FLASH_WHITE, popping ? 0.55 : Math.min(1, en.flash / 0.12));
-    if (en.arch === ARCH.RUSHER) _tint.lerp(RUSHER_TINT, 0.42);
+    if (en.arch === ARCH.RUSHER) _tint.lerp(RUSHER_TINT, 0.78);
     if (en.arch === ARCH.ARMORED) _tint.lerp(ARMOR_INTACT, 0.18);
     if (en.tele > 0) {
       const pulse = 0.45 + 0.55 * Math.sin(animT * 26);
@@ -1841,7 +1844,7 @@ function syncEnemyDraw() {
       const cslot = chevronMesh.count;
       _dummy.position.set(en.x, r * 2.05 + bob, -en.z + 0.12);
       _dummy.rotation.set(0, 0, 0);
-      _dummy.scale.setScalar(Math.max(0.7, r * 2.1));
+      _dummy.scale.setScalar(Math.max(1.15, r * 3.1));
       _dummy.updateMatrix();
       chevronMesh.setMatrixAt(cslot, _dummy.matrix);
       chevronMesh.count = cslot + 1;
@@ -2057,11 +2060,9 @@ function paintStartCard() {
   const num = document.getElementById('start-best-n');
   const scoreEl = document.getElementById('start-best-score');
   if (!row) return;
-  if (bestWave > 0 || bestScore > 0) {
-    row.hidden = false;
-    if (num) num.textContent = String(bestWave);
-    if (scoreEl) scoreEl.textContent = String(bestScore);
-  } else row.hidden = true;
+  row.hidden = false;
+  if (num) num.textContent = String(bestWave);
+  if (scoreEl) scoreEl.textContent = String(bestScore);
 }
 function hidePauseOverlay() {
   const el = document.getElementById('pause');

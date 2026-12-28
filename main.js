@@ -265,7 +265,7 @@ function makeCannon() {
 const LEVEL_SCALE = [1, 1.15, 1.3];
 const LEVEL_BOLT = [1, 1.25, 1.6];
 const LEVEL_DMG = [1, 2, 4];
-const LEVEL_BODY = [0xf7f9ff, 0xfff3cc, 0xf6e4ff];
+const LEVEL_BODY = [0xb8f7ff, 0xffd56a, 0xe879f9];
 const LEVEL_MUZZLE = [0x8ef6ff, 0xffcc33, 0xd946ef];
 const LEVEL_BOLT_COLOR = [0xb8f7ff, 0xffd56a, 0xe879f9].map((hex) => new THREE.Color(hex));
 const cannons = [makeCannon(), makeCannon(), makeCannon(), makeCannon()];
@@ -422,10 +422,34 @@ const enemies = [];
 for (let i = 0; i < MAX_E; i++) {
   enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false, tele: 0, shotCd: 0, pulse: 0, spdMul: 1 });
 }
+const liveEnemyI = new Int16Array(MAX_E);
+let liveEnemyN = 0;
+function rebuildLiveEnemies() {
+  liveEnemyN = 0;
+  for (let i = 0; i < MAX_E; i++) {
+    const en = enemies[i];
+    if (en.active && en.pop <= 0) liveEnemyI[liveEnemyN++] = i;
+  }
+}
+function boltHitsEnemy(px, z0, z1, en) {
+  const sc = 0.7 + 0.3 * (en.hp / Math.max(1, en.maxHp));
+  const r = TIER_R[en.tier] * sc + CFG.bulletRadius;
+  const zMin = z0 < z1 ? z0 : z1;
+  const zMax = z0 < z1 ? z1 : z0;
+  const cz = en.z < zMin ? zMin : (en.z > zMax ? zMax : en.z);
+  const dx = px - en.x;
+  const dz = cz - en.z;
+  return dx * dx + dz * dz <= r * r;
+}
+const bossBarBgMat = new THREE.MeshBasicMaterial({ color: 0x2a1020, transparent: true, opacity: 0.82 });
+const bossBarBg = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.12, 0.04), bossBarBgMat);
+bossBarBg.visible = false;
+bossBarBg.renderOrder = 2;
+scene.add(bossBarBg);
 const bossBarMat = new THREE.MeshBasicMaterial({ color: 0xff5d8a });
-const bossBar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.16, 0.05), bossBarMat);
+const bossBar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 0.05), bossBarMat);
 bossBar.visible = false;
-bossBar.renderOrder = 2;
+bossBar.renderOrder = 3;
 scene.add(bossBar);
 const SHOT_N = 8;
 const SHOT_SPEED = 8.5;
@@ -605,12 +629,12 @@ function burstBalloon(en) {
   emitShreds(en.x, y, -en.z, en.tier);
   emitRing(en.x, y, -en.z + 0.12, en.tier >= 2);
   emitFlash(en.x, y, -en.z + 0.18, s);
+  notePopStreak();
   if (en.tier === 3) {
-    if (juice) shake = Math.min(0.18, Math.max(shake, 0.16));
-    playPop(2);
-    playBossChime();
+    if (juice) shake = Math.min(0.14, Math.max(shake, 0.11));
+    playBossPop();
   } else {
-    if (en.tier === 2) shake = 0.1;
+    if (juice && en.tier === 2) shake = Math.min(0.1, Math.max(shake, 0.07));
     playPop(en.tier);
   }
 }
@@ -802,28 +826,12 @@ let laneMode = true;
 let barrierHP = 40;
 let hordeDensity = 1;
 let barrierPrize = { id: '+2', text: '+2', good: true };
-let barrierHp = 0, barrierMax = 0, barrierAlive = false, barrierWait = 0, barrierFlash = 0, barrierCrack = 0;
+let barrierHp = 0, barrierMax = 0, barrierAlive = false, barrierFlash = 0, barrierCrack = 0;
 const LANE_LEFT = -2.96, LANE_RIGHT = 2.96, LANE_DIV_L = -1.92, LANE_DIV_R = 1.92, BARRIER_Z = 22;
 const ZONE_X = -1.6;
 const RAIL_X = -2.8;
 const PLUS_TYPE = { id: '+1', text: '+1', good: true, bomb: false };
 const BOMB_TYPE = { id: 'bomb', text: 'BOMB', good: true, bomb: true };
-const RAIL_GOOD = [
-  { id: '+1', text: '+1', good: true },
-  { id: '+2', text: '+2', good: true },
-  { id: 'x2', text: 'x2', good: true },
-];
-const RAIL_BAD = [
-  { id: '-1', text: '-1', good: false },
-  { id: '-2', text: '-2', good: false },
-  { id: 'div2', text: '÷2', good: false },
-];
-const OPENING_RAIL = [
-  { id: '+1', text: '+1', good: true },
-  { id: '+1', text: '+1', good: true },
-  { id: '-1', text: '-1', good: false },
-  { id: 'x2', text: 'x2', good: true },
-];
 function makeDivider(x) {
   const len = 88;
   const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, len),
@@ -1066,35 +1074,6 @@ function rollBarrierPrize() {
     : { id: 'x2', text: 'x2', good: true };
   paintPrize(barrierPrize);
 }
-function armBarrier() {
-  barrierMax = scaledHp(barrierHP);
-  barrierHp = barrierMax;
-  barrierAlive = true;
-  barrierWait = 0;
-  barrierCrack = 0;
-  barrierFlash = 0.12;
-  rollBarrierPrize();
-  barrierMat.color.copy(BOMB_COLD);
-  barrierMat.emissive.setHex(0x7a1824);
-  barrierMat.emissiveIntensity = 0.35;
-  barrierGroup.visible = true;
-  barrierGroup.position.set(LANE_RIGHT, 0.92, -BARRIER_Z);
-  previewRing.visible = false;
-  paintBarrierFace();
-  paintBarrierCracks(0);
-}
-function laneRowsFor(w) {
-  const base = Math.min(15, 12 + Math.floor((w - 1) / 5));
-  return Math.max(4, Math.min(24, Math.round(base * hordeDensity)));
-}
-function laneXs(stagger) {
-  const n = Math.max(4, Math.min(12, Math.round((stagger ? 8 : 9) * Math.sqrt(hordeDensity))));
-  const left = -1.05, right = 3.4;
-  const step = (right - left) / (n - 1);
-  const xs = [];
-  for (let i = 0; i < n; i++) xs.push(left + i * step);
-  return xs;
-}
 function hideAllPanels() {
   for (let i = 0; i < panels.length; i++) {
     panels[i].alive = false;
@@ -1146,12 +1125,6 @@ function placePanel(p, x, z, type) {
   p.paintLabel(type.text, type.good);
   p.paintCracks(0);
 }
-function railType(slot, w) {
-  const bag = (slot % 2 === 0) ? RAIL_GOOD : RAIL_BAD;
-  const i = Math.min(bag.length - 1, Math.floor(hash01(w * 41 + slot * 17) * bag.length));
-  return bag[i];
-}
-let wNeg = 35, wDiv = 25, wPlus = 25, wMul = 15;
 let speedRamp = 0.10;
 
 let shooters = 1, cannonLevel = 1, startLevel = 1, cannonFlash = 0;
@@ -1167,27 +1140,40 @@ const dmgPopEl = document.getElementById('dmg-pop');
 let shooterHp = 100, wave = 1, waveWait = 0, gameOver = false, hpFlash = 0, foesAlive = 0;
 let started = false;
 let tuneOpen = false;
+let paused = false;
 let hpRamp = 0.12, bossWaves = true, juice = true;
-let popped = 0, bestWave = 0;
+let popped = 0, bestWave = 0, bestScore = 0;
 const BEST_KEY = 'mathblaster-best-wave';
+const BEST_SCORE_KEY = 'mathblaster-best-score';
 try { bestWave = Math.max(0, parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0); } catch (_) { bestWave = 0; }
+try { bestScore = Math.max(0, parseInt(localStorage.getItem(BEST_SCORE_KEY) || '0', 10) || 0); } catch (_) { bestScore = 0; }
 function noteBest() {
   if (wave > bestWave) {
     bestWave = wave;
     try { localStorage.setItem(BEST_KEY, String(bestWave)); } catch (_) {}
   }
+  if (popped > bestScore) {
+    bestScore = popped;
+    try { localStorage.setItem(BEST_SCORE_KEY, String(bestScore)); } catch (_) {}
+  }
 }
 function showGameOver() {
   noteBest();
+  paused = false;
+  hidePauseOverlay();
   const el = document.getElementById('gameover');
   const waveEl = document.getElementById('go-wave');
   const popsEl = document.getElementById('go-pops');
   const bestEl = document.getElementById('go-best');
+  const bestScoreEl = document.getElementById('go-best-score');
   if (waveEl) waveEl.textContent = String(wave);
   if (popsEl) popsEl.textContent = String(popped);
   if (bestEl) bestEl.textContent = String(bestWave);
+  if (bestScoreEl) bestScoreEl.textContent = String(bestScore);
   if (el) el.hidden = false;
   hideBanner();
+  const hintEl = document.getElementById('hint');
+  if (hintEl) hintEl.hidden = true;
   paintHud();
 }
 function hpScaleFor(w) { return 1 + Math.max(0, w - 1) * hpRamp; }
@@ -1199,8 +1185,13 @@ function enemyMaxHp(tier) {
   if (tier === 2) return Math.max(4, Math.ceil(TIER_HP[0] * waveMul * squadMul() * 4.5));
   return Math.max(8, Math.ceil(40 * waveMul));
 }
+function fillCannonSlot(i) {
+  cannonMax[i] = cannonHpBase;
+  cannonHp[i] = cannonHpBase;
+}
 function resetSquad() {
-  shooters = Math.max(1, Math.min(3, startLevel | 0));
+  cannonLevel = Math.max(1, Math.min(3, startLevel | 0));
+  shooters = 1;
   for (let i = 0; i < 4; i++) {
     cannonMax[i] = cannonHpBase;
     cannonHp[i] = i < shooters ? cannonHpBase : 0;
@@ -1216,11 +1207,19 @@ function applyPlus() {
   bombCharge = Math.min(10, bombCharge + 1);
   cannonFlash = 0.18;
   if (shooters < 4) {
-    const i = shooters;
-    cannonMax[i] = cannonHpBase;
-    cannonHp[i] = cannonHpBase;
+    fillCannonSlot(shooters);
     shooters++;
     showLevelToast('CANNON +1');
+    return;
+  }
+  if (cannonLevel < 3) {
+    cannonLevel++;
+    shooters = 1;
+    fillCannonSlot(0);
+    for (let i = 1; i < 4; i++) cannonHp[i] = 0;
+    if (juice) shake = Math.min(0.12, Math.max(shake, 0.07));
+    showLevelToast('LEVEL ' + cannonLevel);
+    try { playMergeFanfare(cannonLevel); } catch (_) {}
     return;
   }
   let idx = 0, worst = 2;
@@ -1243,44 +1242,20 @@ function applyPlus() {
   }
 }
 const banner = document.getElementById('banner');
-function showBanner(text, over) {
+let bannerLeft = 0;
+function showBanner(text, over, kind) {
   banner.textContent = text;
   banner.hidden = false;
-  banner.className = over ? 'over' : 'clear';
+  banner.className = over ? 'over' : (kind === 'boss' ? 'boss' : 'clear');
+  bannerLeft = kind === 'boss' ? 1.15 : 0;
 }
-function hideBanner() { banner.hidden = true; banner.textContent = ''; }
+function hideBanner() { banner.hidden = true; banner.textContent = ''; banner.className = ''; bannerLeft = 0; }
 function hash01(n) {
   let s = n >>> 0;
   s = Math.imul(s ^ (s >>> 16), 0x7feb352d);
   s = Math.imul(s ^ (s >>> 15), 0x846ca68b);
   s = (s ^ (s >>> 16)) >>> 0;
   return s / 4294967296;
-}
-function panelXFor(w) {
-  return Math.round((-3 + hash01(w * 97 + 13) * 6) * 100) / 100;
-}
-function pickPanel(w) {
-  const weights = [wNeg, wDiv, wPlus, wMul];
-  let sum = 0;
-  for (let i = 0; i < 4; i++) sum += Math.max(0, weights[i]);
-  if (sum <= 0) return PANEL_OPS[2];
-  let r = hash01(w * 53 + 7) * sum;
-  for (let i = 0; i < 4; i++) {
-    r -= Math.max(0, weights[i]);
-    if (r <= 0) return PANEL_OPS[i];
-  }
-  return PANEL_OPS[3];
-}
-function paintPanelLabel(text, good) {
-  const g = labelCtx;
-  g.clearRect(0, 0, 512, 256);
-  g.font = '900 210px system-ui, -apple-system, Helvetica, Arial, sans-serif';
-  g.lineWidth = 26;
-  g.strokeStyle = '#061018';
-  g.fillStyle = good ? '#c8ffd8' : '#ffb4b4';
-  g.strokeText(text, 256, 140);
-  g.fillText(text, 256, 140);
-  labelTex.needsUpdate = true;
 }
 function crackStage(taken, maxHits) {
   if (taken <= 0 || maxHits <= 0) return 0;
@@ -1356,28 +1331,15 @@ function resolveCannons(level, count, op) {
     }
   }
 })();
-function applyPanelOp(id) {
-  const next = resolveCannons(cannonLevel, shooters, id);
-  cannonLevel = next.level;
-  shooters = next.count;
-  if (next.dir > 0) {
-    cannonFlash = 0.18;
-    if (juice) shake = Math.min(0.18, Math.max(shake, 0.07));
-    showLevelToast('LEVEL ' + cannonLevel);
-    try { playLevelChime(true); } catch (_) {}
-  } else if (next.dir < 0) {
-    cannonFlash = 0.18;
-    showLevelToast('LEVEL DOWN');
-    try { playLevelChime(false); } catch (_) {}
-  }
-}
+const _cannonXs = new Float32Array(4);
+let _cannonXn = 0;
 function cannonXs(n, center) {
   const half = CANNON_W / 2 + (n - 1) * CANNON_GAP / 2;
   const lim = TRACK_LIM - half;
   const cx = Math.max(-lim, Math.min(lim, center));
-  const xs = [];
-  for (let i = 0; i < n; i++) xs.push(cx + (i - (n - 1) / 2) * CANNON_GAP);
-  return xs;
+  _cannonXn = n;
+  for (let i = 0; i < n; i++) _cannonXs[i] = cx + (i - (n - 1) / 2) * CANNON_GAP;
+  return _cannonXs;
 }
 function layoutCannons() {
   const n = v09On ? shooters : 1;
@@ -1421,7 +1383,7 @@ function layoutCannons() {
     cannonBarMats[i].color.copy(ratio > 0.35 ? HP_OK : HP_RED);
   }
   const span = n <= 1 ? 0.78 : ((xs[n - 1] - xs[0]) + 0.62);
-  const mid = xs.length ? (xs[0] + xs[n - 1]) / 2 : x;
+  const mid = n > 0 ? (xs[0] + xs[n - 1]) / 2 : x;
   sled.visible = v09On && n > 0;
   sled.position.set(mid, 0, 0.08);
   sledDeck.scale.x = span;
@@ -1460,6 +1422,7 @@ function clearEnemies() {
   foesAlive = 0;
   hideAllPanels();
   bossBar.visible = false;
+  bossBarBg.visible = false;
   for (let i = 0; i < SHARDS; i++) { shardLife[i] = 0; shardMeshes[i].visible = false; }
   for (let t = 0; t < tierMesh.length; t++) tierMesh[t].count = 0;
   for (let d = 0; d < 8; d++) digitMesh[d].count = 0;
@@ -1535,8 +1498,10 @@ function spawnWave() {
   }
   layoutLanes();
   hideBanner();
+  if (bossWave) showBanner('BOSS WAVE', false, 'boss');
   syncEnemyDraw();
 }
+let leakHit = false;
 function damageShooter(n) {
   if (gameOver || !v09On || !(n > 0)) return;
   let left = n;
@@ -1556,6 +1521,24 @@ function damageShooter(n) {
       shooters--;
     }
   }
+  if (shooters <= 0 && cannonLevel > 1) {
+    cannonLevel--;
+    shooters = 4;
+    for (let i = 0; i < 4; i++) fillCannonSlot(i);
+    showLevelToast('LEVEL DOWN');
+    try { playLevelChime(false); } catch (_) {}
+    while (left > 0 && shooters > 0) {
+      const i = shooters - 1;
+      if (cannonHp[i] > left) {
+        cannonHp[i] -= left;
+        left = 0;
+      } else {
+        left -= Math.max(0, cannonHp[i]);
+        cannonHp[i] = 0;
+        shooters--;
+      }
+    }
+  }
   let sum = 0;
   for (let i = 0; i < shooters; i++) sum += cannonHp[i];
   shooterHp = sum;
@@ -1564,10 +1547,12 @@ function damageShooter(n) {
   hurtGlow = 0.2;
   dmgPopN = n;
   dmgPop = 0.55;
-  playThud();
+  if (leakHit) playLeak();
+  else playThud();
+  leakHit = false;
   if (juice) {
-    shake = Math.min(0.18, Math.max(shake, 0.12));
-    jolt = Math.max(jolt, 0.12);
+    shake = Math.min(0.12, Math.max(shake, 0.08));
+    jolt = Math.max(jolt, 0.07);
   }
   paintHud();
   if (shooters <= 0) {
@@ -1582,6 +1567,8 @@ function endWave() {
   foesAlive = 0;
   hideAllPanels();
   showBanner('Wave clear', false);
+  playWaveClear();
+  noteBest();
   waveWait = 2;
   syncEnemyDraw();
 }
@@ -1589,10 +1576,20 @@ function clearBullets() {
   count = 0;
   bulletMesh.count = 0;
 }
+function clearBoomFx() {
+  shake = 0;
+  boomKick = 0;
+  jolt = 0;
+  shockLife = 0;
+  shock.visible = false;
+  boomCoreLife = 0;
+  boomCore.visible = false;
+  boomLife.fill(0);
+  boomBits.count = 0;
+}
 function restartV09() {
   gameOver = false;
   shooterHp = 100;
-  cannonLevel = 1;
   resetSquad();
   wave = 1;
   waveWait = 0;
@@ -1600,6 +1597,7 @@ function restartV09() {
   hurtFlash = 0;
   hurtGlow = 0;
   dmgPop = 0;
+  clearBoomFx();
   clearBullets();
   clearPops();
   clearEnemyShots();
@@ -1608,6 +1606,10 @@ function restartV09() {
   lastPopAt = -10;
   chimeAt = 0;
   popQueueTime = 0;
+  comboLeft = 0;
+  hideCombo();
+  paused = false;
+  hidePauseOverlay();
   const over = document.getElementById('gameover');
   if (over) over.hidden = true;
   spawnWave();
@@ -1617,14 +1619,13 @@ function breakBarrier(sx, sz) {
   barrierAlive = false;
   barrierHp = 0;
   barrierGroup.visible = false;
-  barrierWait = 0;
   if (sx == null) sx = RAIL_X;
   if (sz == null) sz = 22;
-  playGlass();
+  playGlassGood();
   playBoom();
   previewRing.visible = false;
   if (juice) {
-    shake = Math.min(0.18, Math.max(shake, 0.18));
+    shake = Math.min(0.14, Math.max(shake, 0.12));
     boomKick = Math.max(boomKick, 0.22);
   }
   showLevelToast('BOOM!');
@@ -1665,9 +1666,12 @@ function breakBarrier(sx, sz) {
   bombCharge = 0;
 }
 function shatterPanel(p) {
-  playGlass();
-  const sx = p.x, sz = p.z;
   const wasBomb = !!(p.type && p.type.bomb);
+  if (!wasBomb) {
+    if (p.type && p.type.good === false) playGlassBad();
+    else playGlassGood();
+  }
+  const sx = p.x, sz = p.z;
   p.alive = false;
   p.group.visible = false;
   if (wasBomb) breakBarrier(sx, sz);
@@ -1764,10 +1768,17 @@ function syncEnemyDraw() {
   }
   if (boss && boss.pop <= 0) {
     const br = TIER_R[3] * (0.7 + 0.3 * (boss.hp / boss.maxHp));
+    const y = br * 2.42;
+    const ratio = Math.max(0.04, boss.hp / boss.maxHp);
+    bossBarBg.visible = true;
     bossBar.visible = true;
-    bossBar.position.set(boss.x, br * 2.35, -boss.z);
-    bossBar.scale.x = Math.max(0.04, boss.hp / boss.maxHp);
-  } else bossBar.visible = false;
+    bossBarBg.position.set(boss.x, y, -boss.z);
+    bossBar.position.set(boss.x - 1.2 * (1 - ratio), y, -boss.z + 0.01);
+    bossBar.scale.x = ratio;
+  } else {
+    bossBar.visible = false;
+    bossBarBg.visible = false;
+  }
   for (let d = 0; d < 8; d++) {
     digitMesh[d].count = hpNumbers && v09On ? digits[d] : 0;
     digitMesh[d].instanceMatrix.needsUpdate = true;
@@ -1819,13 +1830,14 @@ function updateEnemyFire(dt) {
 }
 function updateEnemyShots(dt) {
   const xs = cannonXs(v09On ? shooters : 1, x);
+  const xn = _cannonXn;
   for (let i = 0; i < SHOT_N; i++) {
     if (!shotOn[i]) continue;
     shotX[i] += shotVX[i] * dt;
     shotZ[i] -= SHOT_SPEED * dt;
     let hit = false;
     if (shotZ[i] <= 0.75) {
-      for (let c = 0; c < xs.length; c++) {
+      for (let c = 0; c < xn; c++) {
         if (Math.abs(shotX[i] - xs[c]) <= 0.42) { hit = true; break; }
       }
     }
@@ -1887,6 +1899,14 @@ function updateV09(dt) {
     if (boomCoreLife <= 0) boomCore.visible = false;
   }
   updateBoomBits(dt);
+  if (bannerLeft > 0) {
+    bannerLeft -= dt;
+    if (bannerLeft <= 0) hideBanner();
+  }
+  if (comboLeft > 0) {
+    comboLeft -= dt;
+    paintCombo();
+  }
   if (gameOver) { syncEnemyDraw(); return; }
   if (waveWait > 0) {
     waveWait -= dt;
@@ -1910,6 +1930,7 @@ function updateV09(dt) {
       en.active = false;
       foesAlive--;
       gateFlash = 0.22;
+      leakHit = true;
       damageShooter(TIER_LEAK[en.tier]);
       if (gameOver) { syncEnemyDraw(); return; }
     }
@@ -1922,10 +1943,6 @@ function updateV09(dt) {
     else p.group.position.set(p.x, 0.9, -p.z);
   }
   if (laneMode && started && !gameOver) maintainRail();
-  if (laneMode && !barrierAlive && barrierWait > 0) {
-    barrierWait -= dt;
-    if (barrierWait <= 0 && waveWait <= 0) armBarrier();
-  }
   syncEnemyDraw();
   if (!gameOver && foesAlive <= 0 && waveWait <= 0) endWave();
 }
@@ -1943,11 +1960,90 @@ againBtn.addEventListener('click', (e) => {
 function paintStartCard() {
   const row = document.getElementById('start-best');
   const num = document.getElementById('start-best-n');
+  const scoreEl = document.getElementById('start-best-score');
   if (!row) return;
-  if (bestWave > 0) {
+  if (bestWave > 0 || bestScore > 0) {
     row.hidden = false;
     if (num) num.textContent = String(bestWave);
+    if (scoreEl) scoreEl.textContent = String(bestScore);
   } else row.hidden = true;
+}
+function hidePauseOverlay() {
+  const el = document.getElementById('pause');
+  if (el) el.hidden = true;
+}
+function showPauseOverlay() {
+  const el = document.getElementById('pause');
+  const waveEl = document.getElementById('pause-wave');
+  if (waveEl) waveEl.textContent = String(wave);
+  if (el) el.hidden = false;
+}
+function setPaused(on) {
+  if (!started || gameOver) on = false;
+  paused = !!on;
+  const hintEl = document.getElementById('hint');
+  if (paused) {
+    activeId = null;
+    showPauseOverlay();
+    if (hintEl) hintEl.hidden = true;
+  } else {
+    hidePauseOverlay();
+    if (hintEl && started && !gameOver) hintEl.hidden = false;
+  }
+  paintPauseBtn();
+}
+function paintPauseBtn() {
+  const btn = document.getElementById('pause-btn');
+  if (!btn) return;
+  btn.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+  btn.title = paused ? 'Resume' : 'Pause';
+}
+function paintMuteBtn() {
+  const btn = document.getElementById('mute-btn');
+  const onIcon = document.getElementById('mute-on');
+  const offIcon = document.getElementById('mute-off');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', soundOn ? 'false' : 'true');
+  btn.setAttribute('aria-label', soundOn ? 'Mute' : 'Unmute');
+  btn.title = soundOn ? 'Mute' : 'Unmute';
+  if (onIcon) onIcon.hidden = !soundOn;
+  if (offIcon) offIcon.hidden = soundOn;
+}
+function setSoundOn(on) {
+  soundOn = !!on;
+  if (inSound) inSound.checked = soundOn;
+  persistTune();
+  paintMuteBtn();
+  if (soundOn) unlockAudio();
+}
+let comboLeft = 0;
+const comboEl = document.getElementById('combo');
+function hideCombo() {
+  comboLeft = 0;
+  if (!comboEl) return;
+  comboEl.hidden = true;
+  comboEl.style.opacity = '0';
+}
+function paintCombo() {
+  if (!comboEl) return;
+  if (comboLeft <= 0 || popStreak < 3) {
+    hideCombo();
+    return;
+  }
+  comboEl.hidden = false;
+  comboEl.textContent = 'COMBO x' + popStreak;
+  comboEl.style.opacity = String(Math.min(1, comboLeft / 0.18));
+}
+function notePopStreak() {
+  const now = performance.now() / 1000;
+  const gap = now - lastPopAt;
+  if (gap > 0.4) popStreak = 1;
+  else popStreak = Math.min(18, popStreak + 1);
+  lastPopAt = now;
+  if (popStreak >= 3) {
+    comboLeft = 0.7;
+    paintCombo();
+  }
 }
 function beginGame() {
   if (started) return;
@@ -2080,6 +2176,18 @@ function ensureBus() {
     masterBus = audioCtx.destination;
   }
 }
+function releaseOnEnd(node, extras) {
+  if (!node) return;
+  node.onended = () => {
+    try { node.disconnect(); } catch (_) {}
+    if (extras) {
+      for (let i = 0; i < extras.length; i++) {
+        try { extras[i].disconnect(); } catch (_) {}
+      }
+    }
+    node.onended = null;
+  };
+}
 function playSilence() {
   if (!audioCtx) return;
   try {
@@ -2092,6 +2200,7 @@ function playSilence() {
     src.buffer = silentBuf;
     src.connect(audioCtx.destination);
     if (masterBus && masterBus !== audioCtx.destination) src.connect(masterBus);
+    releaseOnEnd(src);
     src.start(0);
   } catch (_) {}
 }
@@ -2187,6 +2296,8 @@ const BLOOP = [
 ];
 let popStreak = 0;
 let lastPopAt = -10;
+let bossHitAt = 0;
+let lastBoltDmg = 0;
 function audioReady() {
   return !!(soundOn && audioCtx && masterBus && audioCtx.state === 'running');
 }
@@ -2200,11 +2311,7 @@ function playPop(tier) {
     const spec = BLOOP[idx];
     if (!reserveVoice(t + spec.dur + 0.05)) return false;
     popQueueTime = t + 0.028;
-    const gap = now - lastPopAt;
-    if (gap > 0.4) popStreak = 0;
-    else if (gap <= 0.35) popStreak = Math.min(17, popStreak + 1);
-    lastPopAt = now;
-    const pitch = 0.9 + Math.random() * 0.2 + Math.min(0.25, popStreak * 0.015);
+    const pitch = 0.9 + Math.random() * 0.2 + Math.min(0.28, popStreak * 0.018);
     const vol = audibleVol(popVol);
     if (!puffNoise[idx]) puffNoise[idx] = noiseBuffer(spec.puff, 1.2);
     const osc = audioCtx.createOscillator();
@@ -2216,6 +2323,7 @@ function playPop(tier) {
     osc.connect(oGain);
     oGain.connect(masterBus);
     const startAt = futureTime(t, 0);
+    releaseOnEnd(osc, [oGain]);
     osc.start(startAt);
     osc.stop(startAt + spec.dur + 0.02);
     const src = audioCtx.createBufferSource();
@@ -2229,6 +2337,7 @@ function playPop(tier) {
     src.connect(lp);
     lp.connect(nGain);
     nGain.connect(masterBus);
+    releaseOnEnd(src, [lp, nGain]);
     src.start(startAt);
     src.stop(startAt + spec.puff + 0.02);
     return true;
@@ -2269,6 +2378,8 @@ function playLevelChime(up) {
     gain.connect(masterBus);
     harmGain.connect(masterBus);
     const startAt = futureTime(now, 0);
+    releaseOnEnd(osc, [gain]);
+    releaseOnEnd(harm, [harmGain]);
     osc.start(startAt);
     harm.start(startAt);
     const stopAt = startAt + (up ? 0.24 : 0.18);
@@ -2293,8 +2404,136 @@ function playBossChime() {
       osc.connect(gain);
       gain.connect(masterBus);
       const startAt = futureTime(t, 0);
+      releaseOnEnd(osc, [gain]);
       osc.start(startAt);
       osc.stop(startAt + 0.2);
+    }
+  } catch (err) { noteAudioError(err); }
+}
+function playBossPop() {
+  playPop(2);
+  playBossChime();
+  try {
+    if (!audioReady()) return;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.28)) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(92, futureTime(now, 0));
+    safeExp(osc.frequency, 38, now + 0.2);
+    rampGain(gain.gain, now, 0.34 * audibleVol(popVol), 0.008, 0.24);
+    osc.connect(gain);
+    gain.connect(masterBus);
+    const startAt = futureTime(now, 0);
+    releaseOnEnd(osc, [gain]);
+    osc.start(startAt);
+    osc.stop(startAt + 0.26);
+  } catch (err) { noteAudioError(err); }
+}
+function playBossHit() {
+  try {
+    if (!audioReady()) return false;
+    const now = audioCtx.currentTime;
+    if (now < bossHitAt) return false;
+    if (!reserveVoice(now + 0.12)) return false;
+    bossHitAt = now + 0.07;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(168, futureTime(now, 0));
+    safeExp(osc.frequency, 78, now + 0.08);
+    rampGain(gain.gain, now, 0.14 * audibleVol(popVol), 0.006, 0.1);
+    osc.connect(gain);
+    gain.connect(masterBus);
+    const startAt = futureTime(now, 0);
+    releaseOnEnd(osc, [gain]);
+    osc.start(startAt);
+    osc.stop(startAt + 0.12);
+    return true;
+  } catch (err) {
+    noteAudioError(err);
+    return false;
+  }
+}
+function playMergeFanfare(level) {
+  try {
+    if (!audioReady()) return;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.46)) return;
+    const lv = Math.max(2, Math.min(3, level | 0));
+    const notes = lv >= 3 ? [523, 659, 784, 1046] : [523, 659, 784];
+    for (let i = 0; i < notes.length; i++) {
+      const osc = audioCtx.createOscillator();
+      const harm = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const harmGain = audioCtx.createGain();
+      const t = now + i * 0.07;
+      osc.type = 'sine';
+      harm.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], futureTime(t, 0));
+      harm.frequency.setValueAtTime(notes[i] * 2, futureTime(t, 0));
+      rampGain(gain.gain, now + i * 0.07, 0.2, 0.012, 0.2);
+      rampGain(harmGain.gain, now + i * 0.07, 0.07, 0.012, 0.18);
+      osc.connect(gain);
+      harm.connect(harmGain);
+      gain.connect(masterBus);
+      harmGain.connect(masterBus);
+      const startAt = futureTime(t, 0);
+      releaseOnEnd(osc, [gain]);
+      releaseOnEnd(harm, [harmGain]);
+      osc.start(startAt);
+      harm.start(startAt);
+      osc.stop(startAt + 0.22);
+      harm.stop(startAt + 0.2);
+    }
+  } catch (err) { noteAudioError(err); }
+}
+function playLeak() {
+  try {
+    if (!audioReady()) return false;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.28)) return false;
+    const tones = [392, 294];
+    for (let i = 0; i < tones.length; i++) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const t = now + i * 0.09;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(tones[i], futureTime(t, 0));
+      safeExp(osc.frequency, tones[i] * 0.72, t + 0.12);
+      rampGain(gain.gain, t, 0.16, 0.01, 0.14);
+      osc.connect(gain);
+      gain.connect(masterBus);
+      const startAt = futureTime(t, 0);
+      releaseOnEnd(osc, [gain]);
+      osc.start(startAt);
+      osc.stop(startAt + 0.16);
+    }
+    return true;
+  } catch (err) {
+    noteAudioError(err);
+    return false;
+  }
+}
+function playWaveClear() {
+  try {
+    if (!audioReady()) return;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.55)) return;
+    const notes = [523, 659, 784];
+    for (let i = 0; i < notes.length; i++) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], futureTime(now, 0));
+      rampGain(gain.gain, now, 0.12, 0.03, 0.48);
+      osc.connect(gain);
+      gain.connect(masterBus);
+      const startAt = futureTime(now, 0);
+      releaseOnEnd(osc, [gain]);
+      osc.start(startAt);
+      osc.stop(startAt + 0.52);
     }
   } catch (err) { noteAudioError(err); }
 }
@@ -2313,6 +2552,7 @@ function playBoom() {
     osc.connect(gain);
     gain.connect(masterBus);
     const startAt = futureTime(now, 0);
+    releaseOnEnd(osc, [gain]);
     osc.start(startAt);
     osc.stop(startAt + 0.34);
     if (!boomNoise) boomNoise = noiseBuffer(0.18, 1.15);
@@ -2327,6 +2567,7 @@ function playBoom() {
     src.connect(lp);
     lp.connect(nGain);
     nGain.connect(masterBus);
+    releaseOnEnd(src, [lp, nGain]);
     src.start(startAt);
     src.stop(startAt + 0.2);
     return true;
@@ -2349,6 +2590,7 @@ function playThud() {
     osc.connect(gain);
     gain.connect(masterBus);
     const startAt = futureTime(now, 0);
+    releaseOnEnd(osc, [gain]);
     osc.start(startAt);
     osc.stop(startAt + 0.14);
     return true;
@@ -2362,9 +2604,52 @@ const CHIME_PARTIALS = [
   { f: 1052, peak: 0.045, decay: 0.35 },
   { f: 1443, peak: 0.020, decay: 0.28 },
 ];
-function playGlass() {
+function playGlassGood() { return playGlass(true); }
+function playGlassBad() {
   try {
     if (!audioReady()) return false;
+    const now = audioCtx.currentTime;
+    if (now < chimeAt) return false;
+    if (!reserveVoice(now + 0.28)) return false;
+    chimeAt = now + 0.22;
+    const vol = audibleVol(chimeVol);
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, futureTime(now, 0));
+    safeExp(osc.frequency, 92, now + 0.14);
+    rampGain(gain.gain, now, 0.18 * vol, 0.008, 0.16);
+    osc.connect(gain);
+    gain.connect(masterBus);
+    const startAt = futureTime(now, 0);
+    releaseOnEnd(osc, [gain]);
+    osc.start(startAt);
+    osc.stop(startAt + 0.18);
+    if (!chimeNoise) chimeNoise = noiseBuffer(0.08, 1.8);
+    const src = audioCtx.createBufferSource();
+    src.buffer = chimeNoise;
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(900, startAt);
+    hp.Q.setValueAtTime(0.7, startAt);
+    const nGain = audioCtx.createGain();
+    rampGain(nGain.gain, now, 0.05 * vol, 0.004, 0.07);
+    src.connect(hp);
+    hp.connect(nGain);
+    nGain.connect(masterBus);
+    releaseOnEnd(src, [hp, nGain]);
+    src.start(startAt);
+    src.stop(startAt + 0.09);
+    return true;
+  } catch (err) {
+    noteAudioError(err);
+    return false;
+  }
+}
+function playGlass(good) {
+  try {
+    if (!audioReady()) return false;
+    if (good === false) return playGlassBad();
     const now = audioCtx.currentTime;
     if (now < chimeAt) return false;
     if (!reserveVoice(now + 0.52)) return false;
@@ -2388,6 +2673,7 @@ function playGlass() {
     lp.connect(nGain);
     nGain.connect(masterBus);
     const startAt = futureTime(now, 0);
+    releaseOnEnd(src, [bp, lp, nGain]);
     src.start(startAt);
     src.stop(startAt + 0.10);
     for (let i = 0; i < CHIME_PARTIALS.length; i++) {
@@ -2400,6 +2686,7 @@ function playGlass() {
       rampGain(gain.gain, now, p.peak * vol, 0.006, p.decay);
       osc.connect(gain);
       gain.connect(masterBus);
+      releaseOnEnd(osc, [gain]);
       osc.start(startAt);
       const stopAt = i === 0 ? 0.50 : p.decay + 0.02;
       osc.stop(startAt + stopAt);
@@ -2422,7 +2709,7 @@ function testSound() {
     if (!(audibleVol(chimeVol) > 0)) chimeVol = 1;
     chimeAt = 0;
     const bloop = playPop(1);
-    const chime = playGlass();
+    const chime = playGlassGood();
     popVol = keepPop;
     chimeVol = keepChime;
     paintAudioState();
@@ -2439,7 +2726,11 @@ for (const ev of ['touchstart', 'pointerdown', 'pointerup', 'touchend']) {
   document.addEventListener(ev, onAudioGesture, true);
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') unlockAudio();
+  if (document.hidden) {
+    if (started && !gameOver) setPaused(true);
+    return;
+  }
+  unlockAudio();
 });
 const testSoundBtn = document.getElementById('test-sound');
 if (testSoundBtn) {
@@ -2612,6 +2903,7 @@ let touchSmooth = false;          // optional pointer-x average; default OFF
 const moveSamples = [];
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  if (paused || !started || gameOver) return;
   if (activeId !== null) return; // one steering finger at a time
   activeId = e.pointerId;
   try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -2649,7 +2941,7 @@ canvas.addEventListener('lostpointercapture', endPointer);
 function eventInTuneUi(e) {
   const n = e.target;
   const el = n && n.nodeType === 1 ? n : n && n.parentElement;
-  return !!(el && el.closest && el.closest('#actions, #tune-panel, #banner, #gameover, #start'));
+  return !!(el && el.closest && el.closest('#actions, #tune-panel, #banner, #gameover, #start, #pause'));
 }
 const block = (e) => {
   if (e.type.startsWith('touch') && eventInTuneUi(e)) return;
@@ -2660,10 +2952,68 @@ for (const ev of ['touchstart', 'touchmove', 'touchend', 'gesturestart', 'gestur
 
 // ---------- HUD ----------
 const hud = document.getElementById('hud');
-const toggle = document.getElementById('toggle');
-let hudOn = true;
-toggle.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
-toggle.addEventListener('click', (e) => { e.stopPropagation(); hudOn = !hudOn; hud.style.display = hudOn ? '' : 'none'; });
+let debugOn = false;
+try { debugOn = new URLSearchParams(location.search).get('debug') === '1'; } catch (_) {}
+const debugBtn = document.getElementById('debug-btn');
+function paintDebugUi() {
+  document.body.classList.toggle('debug', debugOn);
+  if (debugBtn) debugBtn.setAttribute('aria-pressed', debugOn ? 'true' : 'false');
+  if (tuneBtn) tuneBtn.hidden = !debugOn;
+  if (!debugOn && tuneOpen) {
+    tunePanel.setAttribute('hidden', '');
+    tuneOpen = false;
+    if (tuneBtn) tuneBtn.setAttribute('aria-expanded', 'false');
+    if (paused) showPauseOverlay();
+  }
+  paintHud();
+}
+if (debugBtn) {
+  debugBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+  debugBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    debugOn = !debugOn;
+    paintDebugUi();
+  });
+}
+const pauseBtn = document.getElementById('pause-btn');
+const muteBtn = document.getElementById('mute-btn');
+const pauseResume = document.getElementById('pause-resume');
+const pauseRestart = document.getElementById('pause-restart');
+if (pauseBtn) {
+  pauseBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+  pauseBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!started || gameOver) return;
+    setPaused(!paused);
+  });
+}
+if (muteBtn) {
+  muteBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); unlockAudio(); });
+  muteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setSoundOn(!soundOn);
+  });
+}
+if (pauseResume) {
+  pauseResume.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+  pauseResume.addEventListener('click', (e) => { e.stopPropagation(); setPaused(false); });
+}
+if (pauseRestart) {
+  pauseRestart.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+  pauseRestart.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setPaused(false);
+    if (v09On) restartV09();
+  });
+}
+document.addEventListener('keydown', (e) => {
+  if (!started || gameOver) return;
+  if (e.key !== 'Escape' && e.key !== 'p' && e.key !== 'P') return;
+  const t = e.target;
+  if (t && t.closest && t.closest('#tune-panel, input, textarea')) return;
+  e.preventDefault();
+  setPaused(!paused);
+});
 let fpsFrames = 0, fpsTime = 0, fps = 0, worstMs = 0, worstAcc = 0;
 
 // ---------- Live tune (persisted; defaults stay the Unity values) ----------
@@ -2682,9 +3032,7 @@ const inBoss = document.getElementById('in-boss');
 const inEfire = document.getElementById('in-efire');
 const inJuice = document.getElementById('in-juice');
 const inLane = document.getElementById('in-lane');
-const inBhp = document.getElementById('in-bhp');
 const inChp = document.getElementById('in-chp');
-const outBhp = document.getElementById('out-bhp');
 const outChp = document.getElementById('out-chp');
 const inHorde = document.getElementById('in-horde');
 const outHorde = document.getElementById('out-horde');
@@ -2705,14 +3053,6 @@ const inRamp = document.getElementById('in-ramp');
 const outRamp = document.getElementById('out-ramp');
 const inPHits = document.getElementById('in-phits');
 const outPHits = document.getElementById('out-phits');
-const inWneg = document.getElementById('in-wneg');
-const inWdiv = document.getElementById('in-wdiv');
-const inWplus = document.getElementById('in-wplus');
-const inWmul = document.getElementById('in-wmul');
-const outWneg = document.getElementById('out-wneg');
-const outWdiv = document.getElementById('out-wdiv');
-const outWplus = document.getElementById('out-wplus');
-const outWmul = document.getElementById('out-wmul');
 const outSensitivity = document.getElementById('out-sensitivity');
 const outSmoothK = document.getElementById('out-smoothK');
 const outClampX = document.getElementById('out-clampX');
@@ -2734,7 +3074,7 @@ function persistTune() {
   try {
     localStorage.setItem(TUNE_KEY, JSON.stringify({
       sensitivity: CFG.sensitivity, smoothK: CFG.smoothK, clampX: CFG.clampX, touchSmooth, gateFx, marker: markerOn, m2: m2On,
-      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, laneMode, barrierHP, hordeDensity, cameraFov, cannonHpBase, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits, wNeg, wDiv, wPlus, wMul,
+      v09: v09On, hpNumbers, bossWaves, hpRamp, enemyFire, enemyShotDmg, juice, laneMode, hordeDensity, cameraFov, cannonHpBase, sound: soundOn, popVol, chimeVol, startLevel, enemySpeed, speedRamp, panelHits,
     }));
   } catch (_) {}
 }
@@ -2758,8 +3098,6 @@ function loadTune() {
   if (typeof saved.enemyFire === 'boolean') enemyFire = saved.enemyFire;
   if (typeof saved.juice === 'boolean') juice = saved.juice;
   if (typeof saved.laneMode === 'boolean') laneMode = saved.laneMode;
-  const bh = quantize(saved.barrierHP, 15, 150, 5);
-  if (bh != null) barrierHP = bh;
   const ch = quantize(saved.cannonHpBase, 6, 20, 1);
   if (ch != null) cannonHpBase = ch;
   const hd = quantize(saved.hordeDensity, 0.6, 1.5, 0.1);
@@ -2771,6 +3109,12 @@ function loadTune() {
   const hr = quantize(saved.hpRamp, 0, 0.30, 0.02);
   if (hr != null) hpRamp = hr;
   if (typeof saved.sound === 'boolean') soundOn = saved.sound;
+  try {
+    const legacyMute = localStorage.getItem('mathblaster-muted');
+    if (legacyMute === '1') soundOn = false;
+    else if (legacyMute === '0') soundOn = true;
+    if (legacyMute != null) localStorage.removeItem('mathblaster-muted');
+  } catch (_) {}
   const pv = quantize(saved.popVol, 0, 2, 0.1);
   const cv = quantize(saved.chimeVol, 0, 2, 0.1);
   if (pv != null) popVol = pv;
@@ -2784,14 +3128,6 @@ function loadTune() {
   if (rp != null) speedRamp = rp;
   const ph = quantize(saved.panelHits, 5, 40, 1);
   if (ph != null) panelHits = ph;
-  const wn = quantize(saved.wNeg, 0, 100, 1);
-  const wd = quantize(saved.wDiv, 0, 100, 1);
-  const wp = quantize(saved.wPlus, 0, 100, 1);
-  const wm = quantize(saved.wMul, 0, 100, 1);
-  if (wn != null) wNeg = wn;
-  if (wd != null) wDiv = wd;
-  if (wp != null) wPlus = wp;
-  if (wm != null) wMul = wm;
 }
 function constrainTarget() {
   if (targetX > CFG.clampX || targetX < -CFG.clampX) {
@@ -2813,8 +3149,6 @@ function syncTuneUi() {
   inEfire.checked = enemyFire;
   inJuice.checked = juice;
   inLane.checked = laneMode;
-  inBhp.value = String(barrierHP);
-  outBhp.textContent = String(barrierHP);
   inChp.value = String(cannonHpBase);
   outChp.textContent = String(cannonHpBase);
   inHorde.value = String(hordeDensity);
@@ -2838,10 +3172,6 @@ function syncTuneUi() {
   outRamp.textContent = speedRamp.toFixed(2);
   inPHits.value = String(panelHits);
   outPHits.textContent = String(panelHits);
-  inWneg.value = String(wNeg); outWneg.textContent = String(wNeg);
-  inWdiv.value = String(wDiv); outWdiv.textContent = String(wDiv);
-  inWplus.value = String(wPlus); outWplus.textContent = String(wPlus);
-  inWmul.value = String(wMul); outWmul.textContent = String(wMul);
   outSensitivity.textContent = formatTune(CFG.sensitivity);
   outSmoothK.textContent = formatTune(CFG.smoothK);
   outClampX.textContent = formatTune(CFG.clampX);
@@ -2858,8 +3188,11 @@ function bindRange(input, key, min, max, step, out) {
 }
 loadTune();
 resetSquad();
+paintDebugUi();
 constrainTarget();
 syncTuneUi();
+paintMuteBtn();
+paintPauseBtn();
 applyM2();
 if (v09On) {
   wall.visible = false;
@@ -2875,6 +3208,8 @@ tuneBtn.addEventListener('click', (e) => {
   else tunePanel.setAttribute('hidden', '');
   tuneOpen = open;
   tuneBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) hidePauseOverlay();
+  else if (paused) showPauseOverlay();
 });
 tunePanel.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
 bindRange(inSensitivity, 'sensitivity', 6, 16, 0.5, outSensitivity);
@@ -2931,19 +3266,6 @@ inPHits.addEventListener('input', () => {
   outPHits.textContent = String(v);
   persistTune();
 });
-function bindWeight(input, output, set) {
-  input.addEventListener('input', () => {
-    const v = quantize(input.value, 0, 100, 1);
-    if (v == null) return;
-    set(v);
-    output.textContent = String(v);
-    persistTune();
-  });
-}
-bindWeight(inWneg, outWneg, (v) => { wNeg = v; });
-bindWeight(inWdiv, outWdiv, (v) => { wDiv = v; });
-bindWeight(inWplus, outWplus, (v) => { wPlus = v; });
-bindWeight(inWmul, outWmul, (v) => { wMul = v; });
 inHpNum.addEventListener('change', () => {
   hpNumbers = inHpNum.checked;
   syncEnemyTags();
@@ -2972,13 +3294,6 @@ inLane.addEventListener('change', () => {
   persistTune();
   if (started && v09On && !gameOver && waveWait <= 0) spawnWave();
   else paintHud();
-});
-inBhp.addEventListener('input', () => {
-  const v = quantize(inBhp.value, 15, 150, 5);
-  if (v == null) return;
-  barrierHP = v;
-  outBhp.textContent = String(v);
-  persistTune();
 });
 inChp.addEventListener('input', () => {
   const v = quantize(inChp.value, 6, 20, 1);
@@ -3010,9 +3325,7 @@ inHpRamp.addEventListener('input', () => {
   persistTune();
 });
 inSound.addEventListener('change', () => {
-  soundOn = inSound.checked;
-  if (soundOn) unlockAudio();
-  persistTune();
+  setSoundOn(inSound.checked);
 });
 inPopVol.addEventListener('input', () => {
   const v = quantize(inPopVol.value, 0, 2, 0.1);
@@ -3074,7 +3387,6 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   enemySpeed = 4;
   speedRamp = 0.10;
   panelHits = PANEL_HITS_DEFAULT;
-  wNeg = 35; wDiv = 25; wPlus = 25; wMul = 15;
   hpNumbers = false;
   bossWaves = true;
   hpRamp = 0.12;
@@ -3082,11 +3394,11 @@ document.getElementById('tune-reset').addEventListener('click', (e) => {
   enemyShotDmg = 8;
   juice = true;
   laneMode = true;
-  barrierHP = 40;
   cannonHpBase = 10;
   hordeDensity = 1;
   cameraFov = CAMERA_FOV_DEFAULT;
   soundOn = true;
+  paintMuteBtn();
   popVol = 1;
   chimeVol = 1;
   startLevel = 1;
@@ -3163,24 +3475,22 @@ function resetHits() {
   paintHud();
 }
 function paintHud() {
-  if (!hudOn) return;
-    let text = `v0.27\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
+  let text = 'v0.28';
+  if (debugOn) text += `\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     let hpBits = '';
     for (let i = 0; i < shooters; i++) hpBits += (hpBits ? ' ' : '') + Math.max(0, cannonHp[i]);
-    text += `\nwave ${wave}${bossWaves && wave % 5 === 0 ? ' BOSS' : ''}  BOMB ${bombCharge}/10  foes ${foesAlive}  Best: W${bestWave}\nx${shooters}  HP ${hpBits}${shield > 0 ? '  SH ' + shield : ''}  pool ${count}`;
+    text += `\nWave ${wave}${bossWaves && wave % 5 === 0 ? '  BOSS' : ''}`;
+    text += `\nL${cannonLevel} x${shooters}   HP ${hpBits}${shield > 0 ? '  SH ' + shield : ''}`;
+    text += `\nBomb ${bombCharge}/10`;
+    if (debugOn) text += `\nfoes ${foesAlive}  pool ${count}  Best W${bestWave}`;
     if (markerOn) {
       const last = markerLast == null ? '—' : markerLast.toFixed(2) + 's';
       const avg = markerN ? (markerSum / markerN).toFixed(2) + 's' : '—';
       text += `\nalign ${last}  avg ${avg}`;
     }
-  } else {
+  } else if (debugOn) {
     text += `\nbullets ${count}/${N}  units ${count}\nhits ${hits}  hits/s ${hitsPerSec.toFixed(1)}`;
-    if (markerOn) {
-      const last = markerLast == null ? '—' : markerLast.toFixed(2) + 's';
-      const avg = markerN ? (markerSum / markerN).toFixed(2) + 's' : '—';
-      text += `  align ${last}  avg ${avg}`;
-    }
   }
   hud.textContent = text;
   paintAudioState();
@@ -3193,7 +3503,7 @@ function paintHud() {
 
 function frame(now) {
   let dt = (now - last) / 1000; last = now;
-  if (tuneOpen) {
+  if (tuneOpen || paused) {
     layoutCannons();
     camera.position.copy(camHome);
     renderer.render(scene, camera);
@@ -3255,6 +3565,7 @@ function frame(now) {
   // Move bullets, gates (swept on z), wall hit, expire. Copies come from the pool.
   const step = CFG.bulletSpeed * dt;
   let frameHits = 0;
+  if (v09On) rebuildLiveEnemies();
   for (let i = 0; i < count; i++) {
     const z0 = bz[i];
     const z1 = z0 + step;
@@ -3262,14 +3573,13 @@ function frame(now) {
     const px = bx[i];
     if (v09On) {
       if (bAge[i] < CFG.bulletLife) {
-        for (let e = 0; e < MAX_E; e++) {
-          const en = enemies[e];
+        const dmg = LEVEL_DMG[Math.max(0, Math.min(2, (bLvl[i] || 1) - 1))];
+        for (let li = 0; li < liveEnemyN; li++) {
+          const en = enemies[liveEnemyI[li]];
           if (!en.active || en.pop > 0) continue;
-          const sc = 0.7 + 0.3 * (en.hp / en.maxHp);
-          const hitR = TIER_R[en.tier] * sc + CFG.bulletRadius;
-          if (px < en.x - hitR || px > en.x + hitR) continue;
-          if (z1 < en.z - hitR || z0 > en.z + hitR) continue;
-          en.hp -= 1;
+          if (!boltHitsEnemy(px, z0, z1, en)) continue;
+          en.hp -= dmg;
+          lastBoltDmg = dmg;
           if (en.hp <= 0) {
             en.pop = 0.08;
             en.popFrom = 0.7 + 0.3 * (1 / en.maxHp);
@@ -3278,6 +3588,7 @@ function frame(now) {
           } else {
             en.flash = 0.07;
             en.pulse = 0.07;
+            if (en.boss) playBossHit();
           }
           bAge[i] = CFG.bulletLife;
           break;
@@ -3395,11 +3706,11 @@ function frame(now) {
     let ox = Math.sin(time * 78) * 0.08 * a * punch;
     let oy = Math.cos(time * 61) * 0.05 * a * punch;
     if (jolt > 0) {
-      ox += Math.sin(time * 96) * 0.7 * jolt;
-      oy += Math.cos(time * 74) * 0.4 * jolt;
+      ox += Math.sin(time * 96) * 0.42 * jolt;
+      oy += Math.cos(time * 74) * 0.24 * jolt;
     }
-    camera.position.x += Math.max(-0.24, Math.min(0.24, ox));
-    camera.position.y += Math.max(-0.16, Math.min(0.16, oy));
+    camera.position.x += Math.max(-0.16, Math.min(0.16, ox));
+    camera.position.y += Math.max(-0.1, Math.min(0.1, oy));
   }
   renderer.render(scene, camera);
 
@@ -3412,3 +3723,36 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+if (debugOn) {
+  window.__boop = {
+    state() {
+      return { cannonLevel, shooters, startLevel, popped, wave, paused, soundOn, debugOn };
+    },
+    setSquad(level, count) {
+      cannonLevel = Math.max(1, Math.min(3, level | 0));
+      shooters = Math.max(1, Math.min(4, count | 0));
+      for (let i = 0; i < 4; i++) {
+        cannonMax[i] = cannonHpBase;
+        cannonHp[i] = i < shooters ? cannonHpBase : 0;
+      }
+      paintHud();
+    },
+    plus() { applyPlus(); paintHud(); },
+    nearestHp() {
+      for (let i = 0; i < MAX_E; i++) if (enemies[i].active && enemies[i].pop <= 0) return enemies[i].hp;
+      return -1;
+    },
+    boltDamage() { return LEVEL_DMG[Math.max(0, Math.min(2, cannonLevel - 1))]; },
+    lastHit() { return lastBoltDmg; },
+    plantTarget(hp) {
+      clearBullets();
+      const en = enemies[0];
+      en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false;
+      en.tier = 2; en.maxHp = hp; en.hp = hp; en.spdMul = 0; en.tele = 0; en.shotCd = 99;
+      en.x = x; en.z = 10;
+      foesAlive = Math.max(1, foesAlive);
+      lastBoltDmg = 0;
+      syncEnemyDraw();
+    },
+  };
+}

@@ -7,7 +7,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0b2a5b">
-<link rel="icon" href="data:,">
+<meta name="apple-mobile-web-app-title" content="BoopBoom">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" sizes="32x32" href="./favicon.png">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <title>BoopBoom</title>
 <style>
   html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#0b2a5b;
@@ -15,14 +18,19 @@
     -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; position:fixed; inset:0; }
   canvas#game { display:block; width:100vw; height:100vh; height:100dvh; touch-action:none; }
   #hud { position:fixed; top:calc(env(safe-area-inset-top) + 8px); left:calc(env(safe-area-inset-left) + 8px);
-    max-width:calc(100vw - 168px);
-    font:600 12px/1.3 ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
-    border:1px solid rgba(160,200,255,.4); border-radius:6px; padding:4px 7px; white-space:pre-wrap; pointer-events:none; z-index:2; }
+    box-sizing:border-box; max-width:calc(100vw - 168px);
+    font:700 13px/1.35 ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
+    border:1px solid rgba(160,200,255,.4); border-radius:8px; padding:6px 8px; white-space:pre-wrap; pointer-events:none; z-index:2; }
   #actions { position:fixed; top:calc(env(safe-area-inset-top) + 8px); right:calc(env(safe-area-inset-right) + 8px);
     display:flex; gap:6px; z-index:6; touch-action:manipulation; }
   #actions button { font:600 13px ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.65);
-    border:1px solid rgba(160,200,255,.4); border-radius:6px; padding:6px 10px; touch-action:manipulation; }
-  #tune-panel { position:fixed; top:calc(env(safe-area-inset-top) + 112px); right:calc(env(safe-area-inset-right) + 8px);
+    border:1px solid rgba(160,200,255,.4); border-radius:8px; min-width:44px; min-height:44px; padding:0 10px; touch-action:manipulation; }
+  #actions button.icon { width:44px; height:44px; padding:0; display:inline-flex; align-items:center; justify-content:center; }
+  #actions button.icon svg { display:block; width:20px; height:20px; fill:none; stroke:#cfe6ff; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  #actions button.icon[aria-pressed="true"] { background:rgba(18,48,88,.9); }
+  #actions button[hidden] { display:none; }
+  body.debug #hud { max-width:calc(100vw - 268px); }
+  #tune-panel { position:fixed; top:calc(env(safe-area-inset-top) + 118px); right:calc(env(safe-area-inset-right) + 8px);
     width:min(268px, calc(100vw - 16px)); max-height:min(68vh, 520px); overflow:auto; z-index:6; box-sizing:border-box;
     font:600 12px/1.3 ui-monospace, Menlo, monospace; color:#cfe6ff; background:rgba(5,20,45,.72);
     border:1px solid rgba(160,200,255,.4); border-radius:8px; padding:6px 8px 8px; touch-action:manipulation; }
@@ -48,10 +56,16 @@
     font:700 20px/1.35 system-ui, sans-serif; color:#fff; background:rgba(5,20,45,.82);
     border:1px solid rgba(160,200,255,.55); border-radius:10px; padding:14px 16px; touch-action:manipulation; }
   #banner[hidden] { display:none; }
+  #banner.boss { top:calc(env(safe-area-inset-top) + 96px); transform:translate(-50%, 0);
+    font:800 16px/1.2 system-ui, sans-serif; letter-spacing:0.08em;
+    color:#ffd0e4; border-color:rgba(255,140,180,.7); background:rgba(48,10,28,.78); padding:8px 14px; }
   #level-toast { position:fixed; left:50%; bottom:32%; transform:translateX(-50%); z-index:5;
     pointer-events:none; font:900 28px/1 system-ui, sans-serif; color:#fff; letter-spacing:0.04em;
     text-shadow: -2px -2px 0 #061018, 2px -2px 0 #061018, -2px 2px 0 #061018, 2px 2px 0 #061018, 0 3px 0 #061018; }
   #level-toast[hidden] { display:none; }
+  #combo { position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 56px); transform:translateX(-50%);
+    z-index:5; pointer-events:none; font:800 16px/1 ui-monospace, Menlo, monospace; color:#d7fff0;
+    letter-spacing:0.06em; text-shadow:0 1px 0 #061018, 0 0 10px rgba(8,24,48,.7); opacity:0; }
   #banner.over { pointer-events:auto; }
   #banner.clear { pointer-events:none; }
   #start { position:fixed; inset:0; z-index:5; display:flex; align-items:center; justify-content:center;
@@ -61,20 +75,24 @@
     background:rgba(5,20,45,.78); border:1px solid rgba(160,200,255,.55); border-radius:16px;
     padding:28px 20px 22px; color:#e7f2ff; box-shadow:0 12px 40px rgba(0,0,0,.28); }
   #start h1 { margin:0; font:900 44px/1 system-ui, sans-serif; color:#fff; letter-spacing:0.01em; }
-  #start .meta { margin:10px 0 0; font:600 14px/1.4 ui-monospace, Menlo, monospace; color:#cfe6ff; }
+  #start .meta { margin:10px 0 0; font:600 14px/1.45 ui-monospace, Menlo, monospace; color:#cfe6ff; }
   #start .meta span + span { margin-left:10px; }
+  #start .bests { margin:8px 0 0; font:600 13px/1.45 ui-monospace, Menlo, monospace; color:#cfe6ff; }
+  #start .bests[hidden] { display:none; }
+  #start .bests span + span { margin-left:12px; }
   #start button { margin-top:22px; width:100%; font:800 22px/1 system-ui, sans-serif; padding:18px 12px;
     color:#061018; background:#d7fff0; border:0; border-radius:12px; touch-action:manipulation; }
-  #gameover { position:fixed; inset:0; z-index:7; display:flex; align-items:center; justify-content:center;
+  #gameover, #pause { position:fixed; inset:0; z-index:7; display:flex; align-items:center; justify-content:center;
     background:rgba(4,16,36,.72); padding:16px; box-sizing:border-box; }
-  #gameover[hidden] { display:none; }
-  #gameover .card { width:min(320px, calc(100vw - 32px)); text-align:center;
+  #gameover[hidden], #pause[hidden] { display:none; }
+  #gameover .card, #pause .card { width:min(320px, calc(100vw - 32px)); text-align:center;
     background:rgba(5,20,45,.94); border:1px solid rgba(160,200,255,.55); border-radius:14px;
     padding:22px 18px 18px; font:600 16px/1.45 system-ui, sans-serif; color:#e7f2ff; }
-  #gameover h2 { margin:0 0 12px; font:900 32px/1.1 system-ui, sans-serif; color:#fff; }
-  #gameover p { margin:6px 0; }
-  #gameover button { margin-top:16px; width:100%; font:800 20px/1 system-ui, sans-serif; padding:16px 12px;
+  #gameover h2, #pause h2 { margin:0 0 12px; font:900 32px/1.1 system-ui, sans-serif; color:#fff; }
+  #gameover p, #pause p { margin:6px 0; }
+  #gameover button, #pause button { margin-top:12px; width:100%; font:800 20px/1 system-ui, sans-serif; padding:16px 12px;
     color:#061018; background:#d7fff0; border:0; border-radius:12px; touch-action:manipulation; }
+  #pause button.ghost { color:#cfe6ff; background:rgba(12,36,72,.9); border:1px solid rgba(160,200,255,.45); }
   #hurt { position:fixed; inset:0; z-index:4; pointer-events:none; opacity:0;
     background:radial-gradient(ellipse at center, rgba(255,40,48,0) 46%, rgba(160,12,22,.62) 100%); }
   #dmg-pop { position:fixed; left:50%; bottom:22%; z-index:5; pointer-events:none; opacity:0;
@@ -86,10 +104,19 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.27</div>
+<div id="hud">v0.28</div>
 <div id="actions">
-  <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel">TUNE</button>
-  <button id="toggle" type="button">FPS</button>
+  <button id="pause-btn" class="icon" type="button" aria-label="Pause" title="Pause">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12M16 6v12"/></svg>
+  </button>
+  <button id="mute-btn" class="icon" type="button" aria-label="Mute" title="Mute" aria-pressed="false">
+    <svg id="mute-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3l5 4V6L7 10H4z"/><path d="M16 9.5a4 4 0 0 1 0 5"/><path d="M18.5 7a7 7 0 0 1 0 10"/></svg>
+    <svg id="mute-off" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M4 10v4h3l5 4V6L7 10H4z"/><path d="M16 9l5 6M21 9l-5 6"/></svg>
+  </button>
+  <button id="debug-btn" class="icon" type="button" aria-label="Debug" title="Debug" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M4.9 6.5l1.6 1.6M17.5 15.9l1.6 1.6M3.5 12h2.2M18.3 12h2.2M4.9 17.5l1.6-1.6M17.5 8.1l1.6-1.6"/></svg>
+  </button>
+  <button id="tune" type="button" aria-expanded="false" aria-controls="tune-panel" hidden>TUNE</button>
 </div>
 <div id="tune-panel" hidden>
   <label class="tune-check"><input id="in-sound" type="checkbox" checked> Sound</label>
@@ -112,9 +139,6 @@
   </label>
   <label>Cannon HP <output id="out-chp">10</output>
     <input id="in-chp" type="range" min="6" max="20" step="1" value="10">
-  </label>
-  <label>Barrier HP <output id="out-bhp">40</output>
-    <input id="in-bhp" type="range" min="15" max="150" step="5" value="40">
   </label>
   <label>Horde density <output id="out-horde">1.0</output>
     <input id="in-horde" type="range" min="0.6" max="1.5" step="0.1" value="1">
@@ -140,22 +164,10 @@
     <label>HP ramp <output id="out-hpramp">0.12</output>
       <input id="in-hpramp" type="range" min="0" max="0.30" step="0.02" value="0.12">
     </label>
-    <label>-1 weight <output id="out-wneg">35</output>
-      <input id="in-wneg" type="range" min="0" max="100" step="1" value="35">
-    </label>
-    <label>÷2 weight <output id="out-wdiv">25</output>
-      <input id="in-wdiv" type="range" min="0" max="100" step="1" value="25">
-    </label>
-    <label>+1 weight <output id="out-wplus">25</output>
-      <input id="in-wplus" type="range" min="0" max="100" step="1" value="25">
-    </label>
-    <label>x2 weight <output id="out-wmul">15</output>
-      <input id="in-wmul" type="range" min="0" max="100" step="1" value="15">
-    </label>
     <label>Enemy shot dmg <output id="out-eshot">8</output>
       <input id="in-eshot" type="range" min="0" max="25" step="1" value="8">
     </label>
-    <label>Start level <output id="out-slevel">1</output>
+    <label>Start cannon level <output id="out-slevel">1</output>
       <input id="in-slevel" type="range" min="1" max="3" step="1" value="1">
     </label>
     <div id="tune-foot">
@@ -177,7 +189,8 @@
 <div id="start">
   <div class="card">
     <h1>BoopBoom</h1>
-    <p class="meta"><span id="start-ver">v0.27</span><span id="start-best" hidden>Best Wave <b id="start-best-n">0</b></span></p>
+    <p class="meta"><span id="start-ver">v0.28</span></p>
+    <p class="bests" id="start-best" hidden><span>Best Wave <b id="start-best-n">0</b></span><span>Best Score <b id="start-best-score">0</b></span></p>
     <button id="start-play" type="button">TAP TO START</button>
   </div>
 </div>
@@ -186,15 +199,32 @@
   <div class="card">
     <h2>Game Over</h2>
     <p>Wave <span id="go-wave">1</span></p>
-    <p>Balloons popped <span id="go-pops">0</span></p>
+    <p>Score <span id="go-pops">0</span></p>
     <p>Best Wave <span id="go-best">0</span></p>
+    <p>Best Score <span id="go-best-score">0</span></p>
     <button id="go-again" type="button">Play Again</button>
   </div>
 </div>
+<div id="pause" hidden>
+  <div class="card">
+    <h2>Paused</h2>
+    <p>Wave <span id="pause-wave">1</span></p>
+    <button id="pause-resume" type="button">Resume</button>
+    <button id="pause-restart" class="ghost" type="button">Restart</button>
+  </div>
+</div>
 <div id="level-toast" hidden></div>
+<div id="combo" hidden></div>
 <div id="hurt"></div>
 <div id="dmg-pop"></div>
 <div id="hint" hidden>Drag left / right anywhere to steer</div>
 <script type="module" src="./main.js"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    });
+  }
+</script>
 </body>
 </html>

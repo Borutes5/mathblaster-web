@@ -1,6 +1,13 @@
 // MathBlaster v2 – browser prototype of M1.1–M1.4 (drag steering, auto-fire, x2 gate, target wall).
 // Coordinates: Unity (x, y, z forward)  ->  three.js (x, y, -z). All gameplay maths is done in Unity-style z.
 import * as THREE from './vendor/three.module.min.js';
+import {
+  ARCH, BOSS_SEGMENTS, LEVEL_DMG as DOMAIN_LEVEL_DMG,
+  RUSHER_SCALE, TIER_R as DOMAIN_TIER_R, VERSION, armorCrackStage, balloonRadius,
+  balloonSpeedMul, bossSegmentFill, enemyMaxHp as domainEnemyMaxHp, hordePlan as domainHordePlan,
+  isBossWave, leakDamage, loadBests, noteBest as domainNoteBest, pickArchetype, pickStandardTier,
+  waveBannerText, waveClearBonus,
+} from './domain.js';
 
 // ---------- Tuned values (Decision, from the Unity version) ----------
 const CFG = {
@@ -264,7 +271,7 @@ function makeCannon() {
 }
 const LEVEL_SCALE = [1, 1.15, 1.3];
 const LEVEL_BOLT = [1, 1.25, 1.6];
-const LEVEL_DMG = [1, 2, 4];
+const LEVEL_DMG = DOMAIN_LEVEL_DMG;
 const LEVEL_BODY = [0xb8f7ff, 0xffd56a, 0xe879f9];
 const LEVEL_MUZZLE = [0x8ef6ff, 0xffcc33, 0xd946ef];
 const LEVEL_BOLT_COLOR = [0xb8f7ff, 0xffd56a, 0xe879f9].map((hex) => new THREE.Color(hex));
@@ -325,10 +332,10 @@ for (let i = 0; i < 4; i++) {
 
 // Enemies: one InstancedMesh per tier so a full board (~48) stays one draw each.
 const MAX_E = 280;
-const TIER_R = [0.3, 0.4, 0.72, 1.21];
+const TIER_R = DOMAIN_TIER_R;
 const TIER_HP = [1, 3, 8, 40];
 const TIER_LEAK = [5, 10, 25, 40];
-const TIER_SLOW = [1, 1, 0.78, 0.6];
+const TIER_SLOW = [1, 1, 0.78, 0.55];
 const TIER_COLOR = [
   new THREE.Color(0x3d8cff), new THREE.Color(0xffd24a), new THREE.Color(0xff9a1a),
   new THREE.Color(0xc41d6a),
@@ -420,7 +427,7 @@ for (let d = 1; d <= 8; d++) {
 }
 const enemies = [];
 for (let i = 0; i < MAX_E; i++) {
-  enemies.push({ active: false, tier: 0, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false, tele: 0, shotCd: 0, pulse: 0, spdMul: 1 });
+  enemies.push({ active: false, tier: 0, arch: ARCH.STANDARD, hp: 0, maxHp: 1, x: 0, z: 0, flash: 0, pop: 0, popFrom: 1, boss: false, tele: 0, shotCd: 0, pulse: 0, spdMul: 1 });
 }
 const liveEnemyI = new Int16Array(MAX_E);
 let liveEnemyN = 0;
@@ -432,8 +439,7 @@ function rebuildLiveEnemies() {
   }
 }
 function boltHitsEnemy(px, z0, z1, en) {
-  const sc = 0.7 + 0.3 * (en.hp / Math.max(1, en.maxHp));
-  const r = TIER_R[en.tier] * sc + CFG.bulletRadius;
+  const r = balloonRadius(en.arch, en.tier, en.hp, en.maxHp) + CFG.bulletRadius;
   const zMin = z0 < z1 ? z0 : z1;
   const zMax = z0 < z1 ? z1 : z0;
   const cz = en.z < zMin ? zMin : (en.z > zMax ? zMax : en.z);
@@ -441,16 +447,89 @@ function boltHitsEnemy(px, z0, z1, en) {
   const dz = cz - en.z;
   return dx * dx + dz * dz <= r * r;
 }
+const ARMOR_INTACT = new THREE.Color(0xd7e6f4);
+const ARMOR_CRACK = new THREE.Color(0x8ea0b4);
+const ARMOR_BREAK = new THREE.Color(0x5c6774);
+const RUSHER_TINT = new THREE.Color(0x7dffc4);
+const armorMesh = new THREE.InstancedMesh(
+  new THREE.TorusGeometry(1.16, 0.085, 6, 18),
+  new THREE.MeshPhongMaterial({
+    color: 0xd5e4f2, specular: 0xffffff, shininess: 90,
+    emissive: 0x8aa4c0, emissiveIntensity: 0.2,
+  }),
+  MAX_E,
+);
+armorMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_E * 3), 3);
+armorMesh.count = 0;
+armorMesh.frustumCulled = false;
+armorMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(armorMesh);
+function chevronTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(180, 255, 220, 0.96)';
+  g.lineWidth = 8;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.beginPath();
+  g.moveTo(14, 40); g.lineTo(32, 18); g.lineTo(50, 40);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(14, 52); g.lineTo(32, 30); g.lineTo(50, 52);
+  g.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const chevronMesh = new THREE.InstancedMesh(
+  new THREE.PlaneGeometry(0.42, 0.42),
+  new THREE.MeshBasicMaterial({ map: chevronTexture(), transparent: true, depthWrite: false }),
+  MAX_E,
+);
+chevronMesh.count = 0;
+chevronMesh.frustumCulled = false;
+chevronMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+chevronMesh.renderOrder = 3;
+scene.add(chevronMesh);
 const bossBarBgMat = new THREE.MeshBasicMaterial({ color: 0x2a1020, transparent: true, opacity: 0.82 });
-const bossBarBg = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.12, 0.04), bossBarBgMat);
+const bossBarBg = new THREE.Mesh(new THREE.BoxGeometry(2.64, 0.16, 0.04), bossBarBgMat);
 bossBarBg.visible = false;
 bossBarBg.renderOrder = 2;
 scene.add(bossBarBg);
-const bossBarMat = new THREE.MeshBasicMaterial({ color: 0xff5d8a });
-const bossBar = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 0.05), bossBarMat);
-bossBar.visible = false;
-bossBar.renderOrder = 3;
-scene.add(bossBar);
+const bossSegOn = new THREE.MeshBasicMaterial({ color: 0xff5d8a });
+const bossSegOff = new THREE.MeshBasicMaterial({ color: 0x4a2030 });
+const bossSegs = [];
+for (let i = 0; i < BOSS_SEGMENTS; i++) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.05), bossSegOff);
+  m.visible = false;
+  m.renderOrder = 3;
+  scene.add(m);
+  bossSegs.push(m);
+}
+function hideBossBar() {
+  bossBarBg.visible = false;
+  for (let i = 0; i < bossSegs.length; i++) bossSegs[i].visible = false;
+}
+function syncBossBar(boss) {
+  const br = TIER_R[3] * (0.7 + 0.3 * (boss.hp / boss.maxHp));
+  const y = br * 2.42;
+  const fill = bossSegmentFill(boss.hp, boss.maxHp, BOSS_SEGMENTS);
+  bossBarBg.visible = true;
+  bossBarBg.position.set(boss.x, y, -boss.z);
+  const span = 2.4;
+  const gap = 0.04;
+  const w = (span - gap * (BOSS_SEGMENTS - 1)) / BOSS_SEGMENTS;
+  const x0 = boss.x - span / 2 + w / 2;
+  for (let i = 0; i < BOSS_SEGMENTS; i++) {
+    const m = bossSegs[i];
+    m.visible = true;
+    m.position.set(x0 + i * (w + gap), y, -boss.z + 0.01);
+    m.scale.set(Math.max(0.08, fill[i]), 1, 1);
+    m.material = fill[i] > 0.02 ? bossSegOn : bossSegOff;
+  }
+}
 const SHOT_N = 8;
 const SHOT_SPEED = 8.5;
 const shotOn = new Uint8Array(SHOT_N);
@@ -624,18 +703,22 @@ function emitFlash(x, y, z, radius) {
   m.material.opacity = 0.95;
 }
 function burstBalloon(en) {
-  const s = TIER_R[en.tier] * (en.popFrom || 1);
+  const s = balloonRadius(en.arch, en.tier, 1, 1) * (en.popFrom || 1) / 0.7;
   const y = s * 1.25;
   emitShreds(en.x, y, -en.z, en.tier);
-  emitRing(en.x, y, -en.z + 0.12, en.tier >= 2);
+  emitRing(en.x, y, -en.z + 0.12, en.tier >= 2 || en.arch === ARCH.ARMORED);
   emitFlash(en.x, y, -en.z + 0.18, s);
   notePopStreak();
-  if (en.tier === 3) {
-    if (juice) shake = Math.min(0.14, Math.max(shake, 0.11));
+  if (en.arch === ARCH.BOSS || en.tier === 3) {
+    emitShreds(en.x + 0.18, y + 0.12, -en.z, 3);
+    emitRing(en.x - 0.22, y, -en.z + 0.1, true);
+    emitFlash(en.x + 0.16, y + 0.08, -en.z + 0.2, s * 1.15);
+    popped += waveClearBonus(wave, true);
+    if (juice) shake = Math.min(0.16, Math.max(shake, 0.13));
     playBossPop();
   } else {
-    if (juice && en.tier === 2) shake = Math.min(0.1, Math.max(shake, 0.07));
-    playPop(en.tier);
+    if (juice && (en.tier === 2 || en.arch === ARCH.ARMORED)) shake = Math.min(0.1, Math.max(shake, 0.07));
+    playPop(en.arch === ARCH.RUSHER ? 0 : en.tier);
   }
 }
 function updatePops(dt) {
@@ -1143,19 +1226,13 @@ let tuneOpen = false;
 let paused = false;
 let hpRamp = 0.12, bossWaves = true, juice = true;
 let popped = 0, bestWave = 0, bestScore = 0;
-const BEST_KEY = 'mathblaster-best-wave';
-const BEST_SCORE_KEY = 'mathblaster-best-score';
-try { bestWave = Math.max(0, parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0); } catch (_) { bestWave = 0; }
-try { bestScore = Math.max(0, parseInt(localStorage.getItem(BEST_SCORE_KEY) || '0', 10) || 0); } catch (_) { bestScore = 0; }
+const loadedBests = loadBests(typeof localStorage === 'undefined' ? null : localStorage);
+bestWave = loadedBests.bestWave;
+bestScore = loadedBests.bestScore;
 function noteBest() {
-  if (wave > bestWave) {
-    bestWave = wave;
-    try { localStorage.setItem(BEST_KEY, String(bestWave)); } catch (_) {}
-  }
-  if (popped > bestScore) {
-    bestScore = popped;
-    try { localStorage.setItem(BEST_SCORE_KEY, String(bestScore)); } catch (_) {}
-  }
+  const next = domainNoteBest(typeof localStorage === 'undefined' ? null : localStorage, wave, popped, { bestWave, bestScore });
+  bestWave = next.bestWave;
+  bestScore = next.bestScore;
 }
 function showGameOver() {
   noteBest();
@@ -1172,6 +1249,7 @@ function showGameOver() {
   if (bestScoreEl) bestScoreEl.textContent = String(bestScore);
   if (el) el.hidden = false;
   hideBanner();
+  hideWaveBanner();
   const hintEl = document.getElementById('hint');
   if (hintEl) hintEl.hidden = true;
   paintHud();
@@ -1179,11 +1257,8 @@ function showGameOver() {
 function hpScaleFor(w) { return 1 + Math.max(0, w - 1) * hpRamp; }
 function scaledHp(base) { return Math.max(1, Math.ceil(base * hpScaleFor(wave))); }
 function squadMul() { return 1 + Math.max(0, shooters - 1) * 0.3; }
-function enemyMaxHp(tier) {
-  const waveMul = hpScaleFor(wave);
-  if (tier <= 1) return Math.max(1, Math.ceil(TIER_HP[tier] * waveMul * squadMul()));
-  if (tier === 2) return Math.max(4, Math.ceil(TIER_HP[0] * waveMul * squadMul() * 4.5));
-  return Math.max(8, Math.ceil(40 * waveMul));
+function enemyMaxHp(tier, arch) {
+  return domainEnemyMaxHp(arch == null ? ARCH.STANDARD : arch, tier, wave, hpRamp, shooters);
 }
 function fillCannonSlot(i) {
   cannonMax[i] = cannonHpBase;
@@ -1242,7 +1317,9 @@ function applyPlus() {
   }
 }
 const banner = document.getElementById('banner');
+const waveBanner = document.getElementById('wave-banner');
 let bannerLeft = 0;
+let waveBannerLeft = 0;
 function showBanner(text, over, kind) {
   banner.textContent = text;
   banner.hidden = false;
@@ -1250,6 +1327,20 @@ function showBanner(text, over, kind) {
   bannerLeft = kind === 'boss' ? 1.15 : 0;
 }
 function hideBanner() { banner.hidden = true; banner.textContent = ''; banner.className = ''; bannerLeft = 0; }
+function showWaveBanner(text, boss) {
+  if (!waveBanner) return;
+  waveBanner.textContent = text;
+  waveBanner.hidden = false;
+  waveBanner.className = boss ? 'show boss' : 'show';
+  waveBannerLeft = 1.35;
+}
+function hideWaveBanner() {
+  if (!waveBanner) return;
+  waveBanner.className = 'fade';
+  waveBannerLeft = 0;
+  waveBanner.hidden = true;
+  waveBanner.textContent = '';
+}
 function hash01(n) {
   let s = n >>> 0;
   s = Math.imul(s ^ (s >>> 16), 0x7feb352d);
@@ -1392,37 +1483,20 @@ function layoutCannons() {
   unitLabel.visible = !v09On;
 }
 function waveRows(w) { return Math.min(8, 6 + Math.floor((w - 1) / 5)); }
-function hordePlan(w) {
-  const d = hordeDensity;
-  if (w <= 1) return { count: Math.max(24, Math.round(40 * d)), eliteP: 0.04, eliteCap: 2, boss: false, cols: 5, gap: 2.05 };
-  if (w === 2) return { count: Math.round(55 * d), eliteP: 0.17, eliteCap: Math.max(1, Math.round(55 * d * 0.18)), boss: false, cols: 6, gap: 1.7 };
-  if (w === 3) return { count: Math.round(70 * d), eliteP: 0.24, eliteCap: 40, boss: false, cols: 6, gap: 1.45 };
-  if (w === 4) return { count: Math.round(82 * d), eliteP: 0.3, eliteCap: 50, boss: false, cols: 7, gap: 1.25 };
-  return {
-    count: Math.min(150, Math.round((90 + (w - 4) * 5) * d)),
-    eliteP: 0.28,
-    eliteCap: 60,
-    boss: !!(bossWaves && w % 5 === 0),
-    cols: 7,
-    gap: 1.15,
-  };
-}
-function mixAt(w) {
-  const t = Math.min(1, Math.max(0, (w - 1) / 14));
-  return { s: 0.78 + (0.55 - 0.78) * t, m: 0.14 + (0.25 - 0.14) * t, l: 0.08 + 0.12 * t };
-}
+function hordePlan(w) { return domainHordePlan(w, hordeDensity, bossWaves); }
 function waveSpeed() {
   return Math.min(7.5, enemySpeed + speedRamp * Math.max(0, wave - 1));
 }
 function clearEnemies() {
   for (let i = 0; i < MAX_E; i++) {
     const en = enemies[i];
-    en.active = false; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
+    en.active = false; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.arch = ARCH.STANDARD; en.tele = 0; en.shotCd = 0;
   }
   foesAlive = 0;
   hideAllPanels();
-  bossBar.visible = false;
-  bossBarBg.visible = false;
+  hideBossBar();
+  armorMesh.count = 0;
+  chevronMesh.count = 0;
   for (let i = 0; i < SHARDS; i++) { shardLife[i] = 0; shardMeshes[i].visible = false; }
   for (let t = 0; t < tierMesh.length; t++) tierMesh[t].count = 0;
   for (let d = 0; d < 8; d++) digitMesh[d].count = 0;
@@ -1433,7 +1507,6 @@ function spawnWave() {
   const bossWave = plan.boss;
   const fullRows = laneMode ? Math.ceil(plan.count / plan.cols) : waveRows(wave);
   const rows = bossWave && !laneMode ? Math.max(2, Math.floor(waveRows(wave) / 2)) : fullRows;
-  const mix = mixAt(wave);
   const rnd = (() => {
     let a = (wave * 9973 + 17) >>> 0;
     return () => {
@@ -1441,6 +1514,7 @@ function spawnWave() {
       return a / 4294967296;
     };
   })();
+  const archState = { armored: 0, rushers: 0 };
   const rowGap = laneMode ? plan.gap : 1;
   const zFront = (laneMode ? 74 : 40) - (rows - 1) * rowGap;
   let n = 0;
@@ -1458,19 +1532,14 @@ function spawnWave() {
     const count = xs.length;
     for (let i = 0; i < count && n < MAX_E; i++) {
       const u = rnd();
-      let tier = 0;
-      if (laneMode) {
-        if (u < plan.eliteP && elites < plan.eliteCap && r > 0) { tier = 2; elites++; }
-        else if (u < plan.eliteP + 0.12) tier = 1;
-      } else if (r < rows * 0.4) {
-        const smallCut = Math.min(0.96, mix.s + 0.12);
-        if (u > smallCut + mix.m * 0.65) tier = 2;
-        else if (u > smallCut) tier = 1;
-      } else if (u > mix.s + mix.m) tier = 2;
-      else if (u > mix.s) tier = 1;
+      let tier = pickStandardTier(wave, r, rows, u, plan, elites, laneMode);
+      if (tier === 2) elites++;
+      const arch = pickArchetype(wave, r, rnd(), archState);
+      if (arch === ARCH.RUSHER) tier = 0;
+      if (arch === ARCH.ARMORED && tier < 1) tier = 1;
       const en = enemies[n++];
-      en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.tele = 0; en.shotCd = 0;
-      en.tier = tier; en.maxHp = enemyMaxHp(tier); en.hp = en.maxHp;
+      en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.arch = arch; en.tele = 0; en.shotCd = 0;
+      en.tier = tier; en.maxHp = enemyMaxHp(tier, arch); en.hp = en.maxHp;
       en.spdMul = 1;
       en.x = xs[i];
       en.z = zFront + r * rowGap;
@@ -1483,8 +1552,8 @@ function spawnWave() {
   }
   if (bossWave && n < MAX_E) {
     const en = enemies[n++];
-    en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = true; en.tele = 0; en.shotCd = 1.6;
-    en.tier = 3; en.maxHp = enemyMaxHp(3); en.hp = en.maxHp; en.spdMul = 1;
+    en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = true; en.arch = ARCH.BOSS; en.tele = 0; en.shotCd = 1.6;
+    en.tier = 3; en.maxHp = enemyMaxHp(3, ARCH.BOSS); en.hp = en.maxHp; en.spdMul = 1;
     en.x = laneMode ? 1.2 : 0;
     en.z = zFront + rows * rowGap;
   }
@@ -1498,7 +1567,8 @@ function spawnWave() {
   }
   layoutLanes();
   hideBanner();
-  if (bossWave) showBanner('BOSS WAVE', false, 'boss');
+  showWaveBanner(waveBannerText(wave, bossWaves), bossWave);
+  if (bossWave) playBossAppear();
   syncEnemyDraw();
 }
 let leakHit = false;
@@ -1566,7 +1636,8 @@ function endWave() {
   for (let i = 0; i < MAX_E; i++) enemies[i].active = false;
   foesAlive = 0;
   hideAllPanels();
-  showBanner('Wave clear', false);
+  popped += waveClearBonus(wave, false);
+  showWaveBanner('WAVE CLEAR', false);
   playWaveClear();
   noteBest();
   waveWait = 2;
@@ -1705,6 +1776,8 @@ function updateShards(dt) {
 function syncEnemyDraw() {
   const counts = [0, 0, 0, 0];
   const digits = [0, 0, 0, 0, 0, 0, 0, 0];
+  armorMesh.count = 0;
+  chevronMesh.count = 0;
   const h = window.innerHeight || 932;
   let boss = null;
   for (let i = 0; i < MAX_E; i++) {
@@ -1712,6 +1785,7 @@ function syncEnemyDraw() {
     if (!en.active || !v09On) continue;
     const popping = en.pop > 0 && en.pop <= 0.08;
     const shrink = en.pop > 0 ? (en.popFrom || 1) : (0.7 + 0.3 * (en.hp / en.maxHp));
+    const archScale = en.arch === ARCH.RUSHER ? RUSHER_SCALE : 1;
     let sx = 1, sy = 1;
     if (popping) {
       const u = 1 - Math.max(en.pop, 0) / 0.08;
@@ -1736,18 +1810,42 @@ function syncEnemyDraw() {
     const wob = en.flash > 0 ? Math.sin(animT * 36 + i * 1.7) * 0.14 * (en.flash / 0.12) : 0;
     const mesh = tierMesh[en.tier];
     const slot = counts[en.tier]++;
-    const r = TIER_R[en.tier] * shrink;
+    const r = TIER_R[en.tier] * shrink * archScale;
     _dummy.position.set(en.x + wob + sway, r * 1.22 + bob, -en.z);
     _dummy.rotation.set(0, 0, wob * 0.8 + tilt);
     _dummy.scale.set(r * sx, r * sy, r * sx);
     _dummy.updateMatrix();
     mesh.setMatrixAt(slot, _dummy.matrix);
     _tint.copy(TIER_COLOR[en.tier]).lerp(FLASH_WHITE, popping ? 0.55 : Math.min(1, en.flash / 0.12));
+    if (en.arch === ARCH.RUSHER) _tint.lerp(RUSHER_TINT, 0.42);
+    if (en.arch === ARCH.ARMORED) _tint.lerp(ARMOR_INTACT, 0.18);
     if (en.tele > 0) {
       const pulse = 0.45 + 0.55 * Math.sin(animT * 26);
       _tint.lerp(TELE_GLOW, pulse);
     }
     mesh.setColorAt(slot, _tint);
+    if (en.arch === ARCH.ARMORED && en.pop <= 0) {
+      const stage = armorCrackStage(en.hp, en.maxHp);
+      const aslot = armorMesh.count;
+      _dummy.position.set(en.x + wob + sway, r * 1.22 + bob, -en.z + 0.02);
+      _dummy.rotation.set(0, 0, wob * 0.4);
+      _dummy.scale.setScalar(r * (stage >= 2 ? 0.92 : 1.02));
+      _dummy.updateMatrix();
+      armorMesh.setMatrixAt(aslot, _dummy.matrix);
+      _tint.copy(stage >= 2 ? ARMOR_BREAK : stage === 1 ? ARMOR_CRACK : ARMOR_INTACT);
+      if (en.flash > 0) _tint.lerp(FLASH_WHITE, Math.min(1, en.flash / 0.12));
+      armorMesh.setColorAt(aslot, _tint);
+      armorMesh.count = aslot + 1;
+    }
+    if (en.arch === ARCH.RUSHER && en.pop <= 0) {
+      const cslot = chevronMesh.count;
+      _dummy.position.set(en.x, r * 2.05 + bob, -en.z + 0.12);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(Math.max(0.7, r * 2.1));
+      _dummy.updateMatrix();
+      chevronMesh.setMatrixAt(cslot, _dummy.matrix);
+      chevronMesh.count = cslot + 1;
+    }
     if (en.boss) boss = en;
     if (hpNumbers && en.pop <= 0 && en.hp >= 1 && en.hp <= 8) {
       const px = Math.abs(screenY(0, -en.z, h) - screenY(1, -en.z, h)) || 1;
@@ -1766,19 +1864,11 @@ function syncEnemyDraw() {
     tierMesh[t].instanceMatrix.needsUpdate = true;
     if (tierMesh[t].instanceColor) tierMesh[t].instanceColor.needsUpdate = true;
   }
-  if (boss && boss.pop <= 0) {
-    const br = TIER_R[3] * (0.7 + 0.3 * (boss.hp / boss.maxHp));
-    const y = br * 2.42;
-    const ratio = Math.max(0.04, boss.hp / boss.maxHp);
-    bossBarBg.visible = true;
-    bossBar.visible = true;
-    bossBarBg.position.set(boss.x, y, -boss.z);
-    bossBar.position.set(boss.x - 1.2 * (1 - ratio), y, -boss.z + 0.01);
-    bossBar.scale.x = ratio;
-  } else {
-    bossBar.visible = false;
-    bossBarBg.visible = false;
-  }
+  armorMesh.instanceMatrix.needsUpdate = true;
+  if (armorMesh.instanceColor) armorMesh.instanceColor.needsUpdate = true;
+  chevronMesh.instanceMatrix.needsUpdate = true;
+  if (boss && boss.pop <= 0) syncBossBar(boss);
+  else hideBossBar();
   for (let d = 0; d < 8; d++) {
     digitMesh[d].count = hpNumbers && v09On ? digits[d] : 0;
     digitMesh[d].instanceMatrix.needsUpdate = true;
@@ -1903,6 +1993,11 @@ function updateV09(dt) {
     bannerLeft -= dt;
     if (bannerLeft <= 0) hideBanner();
   }
+  if (waveBannerLeft > 0) {
+    waveBannerLeft -= dt;
+    if (waveBannerLeft <= 0.28 && waveBanner && !waveBanner.hidden) waveBanner.className = waveBanner.className.indexOf('boss') >= 0 ? 'fade boss' : 'fade';
+    if (waveBannerLeft <= 0) hideWaveBanner();
+  }
   if (comboLeft > 0) {
     comboLeft -= dt;
     paintCombo();
@@ -1923,7 +2018,7 @@ function updateV09(dt) {
     const en = enemies[i];
     if (!en.active) continue;
     if (en.pop > 0) continue;
-    en.z -= spd * TIER_SLOW[en.tier] * (en.spdMul || 1) * dt;
+    en.z -= spd * TIER_SLOW[en.tier] * balloonSpeedMul(en.arch, en.spdMul || 1) * dt;
     if (en.flash > 0) en.flash = Math.max(0, en.flash - dt);
     if (en.pulse > 0) en.pulse = Math.max(0, en.pulse - dt);
     if (en.z <= 0.5) {
@@ -1931,7 +2026,7 @@ function updateV09(dt) {
       foesAlive--;
       gateFlash = 0.22;
       leakHit = true;
-      damageShooter(TIER_LEAK[en.tier]);
+      damageShooter(leakDamage(en.arch, en.tier));
       if (gameOver) { syncEnemyDraw(); return; }
     }
   }
@@ -2385,6 +2480,36 @@ function playLevelChime(up) {
     const stopAt = startAt + (up ? 0.24 : 0.18);
     osc.stop(stopAt);
     harm.stop(stopAt);
+  } catch (err) { noteAudioError(err); }
+}
+function playBossAppear() {
+  try {
+    if (!audioReady()) return;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.55)) return;
+    const osc = audioCtx.createOscillator();
+    const harm = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const harmGain = audioCtx.createGain();
+    osc.type = 'triangle';
+    harm.type = 'sine';
+    osc.frequency.setValueAtTime(98, futureTime(now, 0));
+    safeExp(osc.frequency, 146, now + 0.28);
+    harm.frequency.setValueAtTime(196, futureTime(now, 0));
+    safeExp(harm.frequency, 294, now + 0.32);
+    rampGain(gain.gain, now, 0.12, 0.02, 0.42);
+    rampGain(harmGain.gain, now, 0.16, 0.03, 0.4);
+    osc.connect(gain);
+    harm.connect(harmGain);
+    gain.connect(masterBus);
+    harmGain.connect(masterBus);
+    const startAt = futureTime(now, 0);
+    releaseOnEnd(osc, [gain]);
+    releaseOnEnd(harm, [harmGain]);
+    osc.start(startAt);
+    harm.start(startAt);
+    osc.stop(startAt + 0.46);
+    harm.stop(startAt + 0.44);
   } catch (err) { noteAudioError(err); }
 }
 function playBossChime() {
@@ -3475,12 +3600,12 @@ function resetHits() {
   paintHud();
 }
 function paintHud() {
-  let text = 'v0.28';
+  let text = VERSION;
   if (debugOn) text += `\nFPS ${fps.toFixed(0)}  worst ${worstMs.toFixed(1)}ms`;
   if (v09On) {
     let hpBits = '';
     for (let i = 0; i < shooters; i++) hpBits += (hpBits ? ' ' : '') + Math.max(0, cannonHp[i]);
-    text += `\nWave ${wave}${bossWaves && wave % 5 === 0 ? '  BOSS' : ''}`;
+    text += `\nWave ${wave}${isBossWave(wave, bossWaves) ? '  BOSS' : ''}`;
     text += `\nL${cannonLevel} x${shooters}   HP ${hpBits}${shield > 0 ? '  SH ' + shield : ''}`;
     text += `\nBomb ${bombCharge}/10`;
     if (debugOn) text += `\nfoes ${foesAlive}  pool ${count}  Best W${bestWave}`;
@@ -3723,36 +3848,67 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
-if (debugOn) {
-  window.__boop = {
-    state() {
-      return { cannonLevel, shooters, startLevel, popped, wave, paused, soundOn, debugOn };
-    },
-    setSquad(level, count) {
-      cannonLevel = Math.max(1, Math.min(3, level | 0));
-      shooters = Math.max(1, Math.min(4, count | 0));
-      for (let i = 0; i < 4; i++) {
-        cannonMax[i] = cannonHpBase;
-        cannonHp[i] = i < shooters ? cannonHpBase : 0;
+window.__boop = {
+  state() {
+    return { cannonLevel, shooters, startLevel, popped, wave, paused, soundOn, debugOn, bestWave, bestScore, version: VERSION };
+  },
+  setSquad(level, count) {
+    cannonLevel = Math.max(1, Math.min(3, level | 0));
+    shooters = Math.max(1, Math.min(4, count | 0));
+    for (let i = 0; i < 4; i++) {
+      cannonMax[i] = cannonHpBase;
+      cannonHp[i] = i < shooters ? cannonHpBase : 0;
+    }
+    paintHud();
+  },
+  plus() { applyPlus(); paintHud(); },
+  nearestHp() {
+    for (let i = 0; i < MAX_E; i++) if (enemies[i].active && enemies[i].pop <= 0) return enemies[i].hp;
+    return -1;
+  },
+  boltDamage() { return LEVEL_DMG[Math.max(0, Math.min(2, cannonLevel - 1))]; },
+  lastHit() { return lastBoltDmg; },
+  plantTarget(hp) {
+    clearBullets();
+    const en = enemies[0];
+    en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false; en.arch = ARCH.STANDARD;
+    en.tier = 2; en.maxHp = hp; en.hp = hp; en.spdMul = 0; en.tele = 0; en.shotCd = 99;
+    en.x = x; en.z = 10;
+    foesAlive = Math.max(1, foesAlive);
+    lastBoltDmg = 0;
+    syncEnemyDraw();
+  },
+  gotoWave(n) {
+    wave = Math.max(1, n | 0);
+    waveWait = 0;
+    gameOver = false;
+    spawnWave();
+    paintHud();
+  },
+  archetypes() {
+    const out = { standard: 0, armored: 0, rusher: 0, boss: 0, armoredHp: 0, bossHp: 0, rusherHp: 0 };
+    for (let i = 0; i < MAX_E; i++) {
+      const en = enemies[i];
+      if (!en.active || en.pop > 0) continue;
+      if (en.arch === ARCH.ARMORED) { out.armored++; out.armoredHp = en.maxHp; }
+      else if (en.arch === ARCH.RUSHER) { out.rusher++; out.rusherHp = en.maxHp; }
+      else if (en.arch === ARCH.BOSS) { out.boss++; out.bossHp = en.maxHp; }
+      else out.standard++;
+    }
+    return out;
+  },
+  banner() {
+    return waveBanner && !waveBanner.hidden ? waveBanner.textContent : '';
+  },
+  hurtArmor() {
+    for (let i = 0; i < MAX_E; i++) {
+      const en = enemies[i];
+      if (en.active && en.arch === ARCH.ARMORED && en.pop <= 0) {
+        en.hp = Math.max(1, Math.floor(en.maxHp * 0.3));
+        syncEnemyDraw();
+        return { hp: en.hp, maxHp: en.maxHp, stage: armorCrackStage(en.hp, en.maxHp) };
       }
-      paintHud();
-    },
-    plus() { applyPlus(); paintHud(); },
-    nearestHp() {
-      for (let i = 0; i < MAX_E; i++) if (enemies[i].active && enemies[i].pop <= 0) return enemies[i].hp;
-      return -1;
-    },
-    boltDamage() { return LEVEL_DMG[Math.max(0, Math.min(2, cannonLevel - 1))]; },
-    lastHit() { return lastBoltDmg; },
-    plantTarget(hp) {
-      clearBullets();
-      const en = enemies[0];
-      en.active = true; en.pop = 0; en.flash = 0; en.pulse = 0; en.boss = false;
-      en.tier = 2; en.maxHp = hp; en.hp = hp; en.spdMul = 0; en.tele = 0; en.shotCd = 99;
-      en.x = x; en.z = 10;
-      foesAlive = Math.max(1, foesAlive);
-      lastBoltDmg = 0;
-      syncEnemyDraw();
-    },
-  };
-}
+    }
+    return null;
+  },
+};

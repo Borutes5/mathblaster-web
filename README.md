@@ -1,4 +1,4 @@
-# BoopBoom – web prototype (v0.28)
+# BoopBoom – web prototype (v0.29)
 
 Portrait balloon-popping lane shooter. Static site, no build step. three.js r170 vendored in `vendor/` (MIT).
 

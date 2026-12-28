@@ -1,8 +1,9 @@
-const CACHE = 'boopboom-v028';
+const CACHE = 'boopboom-v029';
 const SHELL = [
   './',
   './index.html',
   './main.js',
+  './domain.js',
   './manifest.json',
   './favicon.png',
   './apple-touch-icon.png',

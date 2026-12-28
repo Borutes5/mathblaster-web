@@ -59,6 +59,15 @@
   #banner.boss { top:calc(env(safe-area-inset-top) + 96px); transform:translate(-50%, 0);
     font:800 16px/1.2 system-ui, sans-serif; letter-spacing:0.08em;
     color:#ffd0e4; border-color:rgba(255,140,180,.7); background:rgba(48,10,28,.78); padding:8px 14px; }
+  #wave-banner { position:fixed; left:50%; top:calc(env(safe-area-inset-top) + 108px); transform:translateX(-50%);
+    z-index:3; pointer-events:none; max-width:min(240px, calc(100vw - 176px)); text-align:center;
+    font:800 15px/1.15 ui-monospace, Menlo, monospace; letter-spacing:0.08em; color:#e7f6ff;
+    background:rgba(5,20,45,.78); border:1px solid rgba(160,200,255,.5); border-radius:8px;
+    padding:6px 12px; opacity:0; transition:opacity .28s ease; }
+  #wave-banner.show { opacity:1; }
+  #wave-banner.fade { opacity:0; }
+  #wave-banner.boss { color:#ffd0e4; border-color:rgba(255,140,180,.7); background:rgba(48,10,28,.8); }
+  #wave-banner[hidden] { display:none; }
   #level-toast { position:fixed; left:50%; bottom:32%; transform:translateX(-50%); z-index:5;
     pointer-events:none; font:900 28px/1 system-ui, sans-serif; color:#fff; letter-spacing:0.04em;
     text-shadow: -2px -2px 0 #061018, 2px -2px 0 #061018, -2px 2px 0 #061018, 2px 2px 0 #061018, 0 3px 0 #061018; }
@@ -104,7 +113,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="hud">v0.28</div>
+<div id="hud">v0.29</div>
 <div id="actions">
   <button id="pause-btn" class="icon" type="button" aria-label="Pause" title="Pause">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12M16 6v12"/></svg>
@@ -189,12 +198,13 @@
 <div id="start">
   <div class="card">
     <h1>BoopBoom</h1>
-    <p class="meta"><span id="start-ver">v0.28</span></p>
+    <p class="meta"><span id="start-ver">v0.29</span></p>
     <p class="bests" id="start-best" hidden><span>Best Wave <b id="start-best-n">0</b></span><span>Best Score <b id="start-best-score">0</b></span></p>
     <button id="start-play" type="button">TAP TO START</button>
   </div>
 </div>
 <div id="banner" hidden></div>
+<div id="wave-banner" hidden></div>
 <div id="gameover" hidden>
   <div class="card">
     <h2>Game Over</h2>

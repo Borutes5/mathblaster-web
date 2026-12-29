@@ -1,4 +1,4 @@
-const CACHE = 'boopboom-v029';
+const CACHE = 'boopboom-v030';
 const SHELL = [
   './',
   './index.html',

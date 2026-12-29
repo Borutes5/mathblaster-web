@@ -2,11 +2,14 @@
 // Coordinates: Unity (x, y, z forward)  ->  three.js (x, y, -z). All gameplay maths is done in Unity-style z.
 import * as THREE from './vendor/three.module.min.js';
 import {
-  ARCH, BOSS_SEGMENTS, LEVEL_DMG as DOMAIN_LEVEL_DMG,
-  RUSHER_SCALE, TIER_R as DOMAIN_TIER_R, VERSION, armorCrackStage, balloonRadius,
-  balloonSpeedMul, bossSegmentFill, enemyMaxHp as domainEnemyMaxHp, hordePlan as domainHordePlan,
-  isBossWave, leakDamage, loadBests, noteBest as domainNoteBest, pickArchetype, pickStandardTier,
-  waveBannerText, waveClearBonus,
+  ARCH, BOSS_SEGMENTS, LEVEL_DMG as DOMAIN_LEVEL_DMG, POWER, POWER_LABEL,
+  RUSHER_SCALE, TIER_R as DOMAIN_TIER_R, VERSION, activatePower, armorCrackStage, balloonChillMul,
+  balloonRadius, balloonSpeedMul, bossSegmentFill, canvasPixelRatio, choosePowerDrop,
+  comboHarmonicPitch, comboMultiplier, comboScoreGain, enemyMaxHp as domainEnemyMaxHp,
+  fireRateMul, hordePlan as domainHordePlan, isBossWave, laneCenter, laneFromX, leakDamage,
+  loadBests, makePowerState, nextComboStreak, noteBest as domainNoteBest, pickArchetype,
+  pickStandardTier, pickupCollects, pickupTapHits, piercePasses, powerHudText, powerIsActive,
+  screenXToLane, tickPower, waveBannerText, waveClearBonus,
 } from './domain.js';
 
 // ---------- Tuned values (Decision, from the Unity version) ----------
@@ -41,7 +44,7 @@ function hardwareAntialias() {
   }
 }
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: hardwareAntialias(), powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(canvasPixelRatio(window.devicePixelRatio || 1));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b2a5b);
 
@@ -711,16 +714,32 @@ function burstBalloon(en) {
   emitShreds(en.x, y, -en.z, en.tier);
   emitRing(en.x, y, -en.z + 0.12, en.tier >= 2 || en.arch === ARCH.ARMORED);
   emitFlash(en.x, y, -en.z + 0.18, s);
+  const prevStreak = popStreak;
   notePopStreak();
+  const gain = comboScoreGain(1, popStreak);
+  popped += Math.max(0, gain - 1);
+  const crit = comboMultiplier(popStreak) >= 3 || en.arch === ARCH.ARMORED || en.arch === ARCH.BOSS;
+  showCallout(crit ? 'CRIT' : ('+' + gain), en.x, en.z, crit ? 'crit' : '');
+  maybeDropPower(en, prevStreak, popStreak);
   if (en.arch === ARCH.BOSS || en.tier === 3) {
     emitShreds(en.x + 0.18, y + 0.12, -en.z, 3);
     emitRing(en.x - 0.22, y, -en.z + 0.1, true);
     emitFlash(en.x + 0.16, y + 0.08, -en.z + 0.2, s * 1.15);
     popped += waveClearBonus(wave, true);
-    if (juice) shake = Math.min(0.16, Math.max(shake, 0.13));
+    if (juice) {
+      shake = Math.min(0.16, Math.max(shake, 0.13));
+      hitStop = Math.max(hitStop, 0.07);
+      pulseLeft = Math.max(pulseLeft, 0.18);
+    }
     playBossPop();
   } else {
-    if (juice && (en.tier === 2 || en.arch === ARCH.ARMORED)) shake = Math.min(0.1, Math.max(shake, 0.07));
+    if (juice && (en.tier === 2 || en.arch === ARCH.ARMORED)) {
+      shake = Math.min(0.1, Math.max(shake, 0.07));
+      if (en.arch === ARCH.ARMORED) {
+        hitStop = Math.max(hitStop, 0.045);
+        pulseLeft = Math.max(pulseLeft, 0.12);
+      }
+    }
     playPop(en.arch === ARCH.RUSHER ? 0 : en.tier);
   }
 }
@@ -775,6 +794,278 @@ function clearPops() {
   shredMesh.count = 0;
   for (let i = 0; i < RING_N; i++) { ringLife[i] = 0; ringMeshes[i].visible = false; }
   for (let i = 0; i < FLASH_N; i++) { flashLife[i] = 0; flashMeshes[i].visible = false; }
+}
+
+const LANE_IDLE = 0x1a4d88;
+const LANE_HOT = 0x8fd8ff;
+const lanePads = [];
+for (let i = 0; i < 3; i++) {
+  const pad = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.35, 86),
+    new THREE.MeshBasicMaterial({ color: LANE_IDLE, transparent: true, opacity: 0.08, depthWrite: false }),
+  );
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.set(laneCenter(i), 0.018, -42);
+  pad.visible = false;
+  scene.add(pad);
+  lanePads.push(pad);
+}
+let activeLane = 1;
+function syncLaneHighlight() {
+  const on = !!(v09On && laneMode);
+  activeLane = laneFromX(typeof x === 'number' ? x : 0);
+  for (let i = 0; i < lanePads.length; i++) {
+    lanePads[i].visible = on;
+    const hot = on && i === activeLane;
+    lanePads[i].material.opacity = hot ? 0.22 : 0.07;
+    lanePads[i].material.color.setHex(hot ? LANE_HOT : LANE_IDLE);
+  }
+}
+
+const PICK_N = 6;
+const pickups = [];
+const POWER_COLOR = { overdrive: 0xffd56a, pierce: 0xd8f4ff, cryo: 0x9be7ff };
+function powerGlyph(kind) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 128, 128);
+  g.fillStyle = kind === POWER.OVERDRIVE ? '#ffd56a' : kind === POWER.PIERCE ? '#e8f6ff' : '#b9f0ff';
+  g.beginPath();
+  g.arc(64, 64, 46, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = '#0b2a5b';
+  g.lineWidth = 8;
+  g.stroke();
+  g.fillStyle = '#0b2a5b';
+  g.font = '900 54px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(kind === POWER.OVERDRIVE ? '»' : kind === POWER.PIERCE ? '↠' : '❄', 64, 68);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const POWER_TEX = {
+  overdrive: powerGlyph(POWER.OVERDRIVE),
+  pierce: powerGlyph(POWER.PIERCE),
+  cryo: powerGlyph(POWER.CRYO),
+};
+for (let i = 0; i < PICK_N; i++) {
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.56, 0),
+    new THREE.MeshPhongMaterial({ color: 0xffd56a, emissive: 0x886010, emissiveIntensity: 0.45, shininess: 70 }),
+  );
+  const badge = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.12, 1.12),
+    new THREE.MeshBasicMaterial({ map: POWER_TEX.overdrive, transparent: true, depthWrite: false }),
+  );
+  badge.position.y = 0.72;
+  group.add(body, badge);
+  group.visible = false;
+  scene.add(group);
+  pickups.push({ alive: false, kind: POWER.OVERDRIVE, x: 0, z: 0, group, body, badge });
+}
+const powerState = makePowerState();
+let pickupDropI = 0;
+const powerPill = document.getElementById('power-pill');
+const calloutRoot = document.getElementById('callouts');
+const pulseEl = document.getElementById('pulse');
+const CALLOUT_N = 8;
+const callouts = [];
+if (calloutRoot) {
+  for (let i = 0; i < CALLOUT_N; i++) {
+    const el = document.createElement('span');
+    el.hidden = true;
+    calloutRoot.appendChild(el);
+    callouts.push({ el, life: 0, x: 0, y: 0 });
+  }
+}
+let calloutI = 0;
+let pulseLeft = 0;
+let hitStop = 0;
+const FROST = new THREE.Color(0xb9f0ff);
+const trailMesh = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.07, 0.07, 0.85),
+  new THREE.MeshBasicMaterial({ color: 0xb8f7ff, transparent: true, opacity: 0.55 }),
+  64,
+);
+trailMesh.count = 0;
+trailMesh.frustumCulled = false;
+trailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(trailMesh);
+
+function paintPowerPill() {
+  if (!powerPill) return;
+  const text = powerHudText(powerState);
+  if (!text) {
+    powerPill.hidden = true;
+    powerPill.textContent = '';
+    powerPill.className = '';
+    return;
+  }
+  powerPill.hidden = false;
+  powerPill.textContent = text;
+  powerPill.className = powerState.kind === POWER.PIERCE ? 'pierce' : powerState.kind === POWER.CRYO ? 'cryo' : '';
+}
+
+function clearPickups() {
+  for (let i = 0; i < pickups.length; i++) {
+    pickups[i].alive = false;
+    pickups[i].group.visible = false;
+  }
+}
+
+function spawnPickup(kind, px, pz) {
+  if (!kind) return null;
+  let slot = null;
+  for (let i = 0; i < pickups.length; i++) {
+    const idx = (pickupDropI + i) % pickups.length;
+    if (!pickups[idx].alive) { slot = pickups[idx]; pickupDropI = (idx + 1) % pickups.length; break; }
+  }
+  if (!slot) slot = pickups[pickupDropI++ % pickups.length];
+  slot.alive = true;
+  slot.kind = kind;
+  slot.x = Math.max(-3.2, Math.min(3.4, px));
+  slot.z = Math.max(3.2, pz);
+  slot.group.visible = true;
+  slot.body.material.color.setHex(POWER_COLOR[kind] || 0xffd56a);
+  slot.body.material.emissive.setHex(kind === POWER.CRYO ? 0x3aa0c8 : kind === POWER.PIERCE ? 0x6aa0c8 : 0x886010);
+  slot.badge.material.map = POWER_TEX[kind] || POWER_TEX.overdrive;
+  slot.badge.material.needsUpdate = true;
+  slot.group.position.set(slot.x, 0.85, -slot.z);
+  return slot;
+}
+
+function maybeDropPower(en, prevStreak, nextStreak) {
+  const kind = choosePowerDrop(en.arch, prevStreak, nextStreak, hash01(((en.x * 100) | 0) + ((en.z * 17) | 0) + wave * 13 + popped));
+  if (kind) spawnPickup(kind, en.x, en.z);
+}
+
+function collectPickup(slot) {
+  if (!slot || !slot.alive) return false;
+  slot.alive = false;
+  slot.group.visible = false;
+  activatePower(powerState, slot.kind);
+  paintPowerPill();
+  showCallout(POWER_LABEL[slot.kind] || 'POWER', slot.x, slot.z, 'power');
+  playPowerChime(slot.kind);
+  if (juice) {
+    pulseLeft = 0.16;
+    shake = Math.min(0.1, Math.max(shake, 0.05));
+  }
+  return true;
+}
+
+function tryCollectPickups() {
+  for (let i = 0; i < pickups.length; i++) {
+    const p = pickups[i];
+    if (!p.alive) continue;
+    if (pickupCollects(x, p.x, p.z)) collectPickup(p);
+  }
+}
+
+function tapCollectPickup(clientX, clientY) {
+  const w = window.innerWidth || 1;
+  const h = window.innerHeight || 1;
+  for (let i = 0; i < pickups.length; i++) {
+    const p = pickups[i];
+    if (!p.alive) continue;
+    _pv.set(p.x, 0.9, -p.z).project(camera);
+    const sx = (_pv.x * 0.5 + 0.5) * w;
+    const sy = (-_pv.y * 0.5 + 0.5) * h;
+    if (pickupTapHits(clientX, clientY, sx, sy)) return collectPickup(p);
+  }
+  return false;
+}
+
+function updatePickups(dt) {
+  const chill = balloonChillMul(powerState);
+  for (let i = 0; i < pickups.length; i++) {
+    const p = pickups[i];
+    if (!p.alive) continue;
+    p.z -= 1.15 * chill * dt;
+    p.group.position.set(p.x, 0.95 + Math.sin(animT * 3.2 + i) * 0.1, -p.z);
+    p.group.rotation.y += dt * 1.8;
+    p.badge.lookAt(camera.position);
+    if (p.z <= 0.35) {
+      p.alive = false;
+      p.group.visible = false;
+    }
+  }
+  tryCollectPickups();
+}
+
+function showCallout(text, worldX, worldZ, kind) {
+  if (!callouts.length) return;
+  const slot = callouts[calloutI++ % callouts.length];
+  const w = window.innerWidth || 1;
+  const h = window.innerHeight || 1;
+  _pv.set(worldX, 1.4, -worldZ).project(camera);
+  slot.x = (_pv.x * 0.5 + 0.5) * w;
+  slot.y = (-_pv.y * 0.5 + 0.5) * h;
+  slot.life = 0.55;
+  slot.el.hidden = false;
+  slot.el.textContent = text;
+  slot.el.className = kind || '';
+  slot.el.style.left = slot.x + 'px';
+  slot.el.style.top = slot.y + 'px';
+  slot.el.style.opacity = '1';
+}
+
+function updateCallouts(dt) {
+  for (let i = 0; i < callouts.length; i++) {
+    const c = callouts[i];
+    if (c.life <= 0) continue;
+    c.life -= dt;
+    if (c.life <= 0) {
+      c.el.hidden = true;
+      c.el.style.opacity = '0';
+      continue;
+    }
+    const u = 1 - c.life / 0.55;
+    c.el.style.opacity = String(Math.max(0, 1 - u * u));
+    c.el.style.top = (c.y - u * 28) + 'px';
+  }
+  if (pulseEl) {
+    if (pulseLeft > 0) {
+      pulseLeft = Math.max(0, pulseLeft - dt);
+      pulseEl.style.opacity = String(Math.min(1, pulseLeft / 0.16));
+    } else if (pulseEl.style.opacity !== '0') pulseEl.style.opacity = '0';
+  }
+}
+
+function emitBossClearBurst(px, pz) {
+  const y = 1.6;
+  for (let i = 0; i < 4; i++) {
+    emitRing(px + (i - 1.5) * 0.18, y, -pz + 0.1, true);
+    emitFlash(px, y + i * 0.04, -pz + 0.16, 1.1 + i * 0.25);
+  }
+  emitShreds(px, y, -pz, 3);
+  if (juice) {
+    shake = Math.min(0.18, Math.max(shake, 0.15));
+    pulseLeft = 0.22;
+  }
+}
+
+function syncMuzzleTrails() {
+  if (!powerIsActive(powerState, POWER.OVERDRIVE)) {
+    trailMesh.count = 0;
+    return;
+  }
+  let slot = 0;
+  for (let i = 0; i < count && slot < 64; i++) {
+    const lv = bLvl[i] || 1;
+    _dummy.position.set(bx[i], BULLET_Y, -bz[i] + 0.42);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.scale.set(LEVEL_BOLT[lv - 1] * 1.15, LEVEL_BOLT[lv - 1] * 1.15, 1.35);
+    _dummy.updateMatrix();
+    trailMesh.setMatrixAt(slot, _dummy.matrix);
+    slot++;
+  }
+  trailMesh.count = slot;
+  trailMesh.instanceMatrix.needsUpdate = true;
 }
 
 // Glass upgrade panel. No frame, no hit counter: the label is the operation, cracks show damage.
@@ -1153,6 +1444,7 @@ function layoutLanes() {
   barrierAlive = false;
   barrierGroup.visible = false;
   previewRing.visible = false;
+  syncLaneHighlight();
 }
 function rollBarrierPrize() {
   barrierPrize = hash01(wave * 29 + 5) < 0.5
@@ -1500,6 +1792,7 @@ function clearEnemies() {
   hideBossBar();
   armorMesh.count = 0;
   chevronMesh.count = 0;
+  clearPickups();
   for (let i = 0; i < SHARDS; i++) { shardLife[i] = 0; shardMeshes[i].visible = false; }
   for (let t = 0; t < tierMesh.length; t++) tierMesh[t].count = 0;
   for (let d = 0; d < 8; d++) digitMesh[d].count = 0;
@@ -1640,7 +1933,9 @@ function endWave() {
   foesAlive = 0;
   hideAllPanels();
   popped += waveClearBonus(wave, false);
+  clearPickups();
   showWaveBanner('WAVE CLEAR', false);
+  if (isBossWave(wave, bossWaves)) emitBossClearBurst(laneMode ? 1.2 : 0, 8);
   playWaveClear();
   noteBest();
   waveWait = 2;
@@ -1682,6 +1977,12 @@ function restartV09() {
   popQueueTime = 0;
   comboLeft = 0;
   hideCombo();
+  powerState.kind = null;
+  powerState.left = 0;
+  paintPowerPill();
+  clearPickups();
+  hitStop = 0;
+  pulseLeft = 0;
   paused = false;
   hidePauseOverlay();
   const over = document.getElementById('gameover');
@@ -1822,6 +2123,7 @@ function syncEnemyDraw() {
     _tint.copy(TIER_COLOR[en.tier]).lerp(FLASH_WHITE, popping ? 0.55 : Math.min(1, en.flash / 0.12));
     if (en.arch === ARCH.RUSHER) _tint.lerp(RUSHER_TINT, 0.78);
     if (en.arch === ARCH.ARMORED) _tint.lerp(ARMOR_INTACT, 0.18);
+    if (powerIsActive(powerState, POWER.CRYO) && en.pop <= 0) _tint.lerp(FROST, 0.42);
     if (en.tele > 0) {
       const pulse = 0.45 + 0.55 * Math.sin(animT * 26);
       _tint.lerp(TELE_GLOW, pulse);
@@ -2005,6 +2307,11 @@ function updateV09(dt) {
     comboLeft -= dt;
     paintCombo();
   }
+  tickPower(powerState, dt);
+  paintPowerPill();
+  updatePickups(dt);
+  updateCallouts(dt);
+  syncLaneHighlight();
   if (gameOver) { syncEnemyDraw(); return; }
   if (waveWait > 0) {
     waveWait -= dt;
@@ -2021,7 +2328,7 @@ function updateV09(dt) {
     const en = enemies[i];
     if (!en.active) continue;
     if (en.pop > 0) continue;
-    en.z -= spd * TIER_SLOW[en.tier] * balloonSpeedMul(en.arch, en.spdMul || 1) * dt;
+    en.z -= spd * TIER_SLOW[en.tier] * balloonSpeedMul(en.arch, en.spdMul || 1) * balloonChillMul(powerState) * dt;
     if (en.flash > 0) en.flash = Math.max(0, en.flash - dt);
     if (en.pulse > 0) en.pulse = Math.max(0, en.pulse - dt);
     if (en.z <= 0.5) {
@@ -2127,14 +2434,13 @@ function paintCombo() {
     return;
   }
   comboEl.hidden = false;
-  comboEl.textContent = 'COMBO x' + popStreak;
+  comboEl.textContent = 'COMBO x' + popStreak + '  ×' + comboMultiplier(popStreak);
   comboEl.style.opacity = String(Math.min(1, comboLeft / 0.18));
 }
 function notePopStreak() {
   const now = performance.now() / 1000;
   const gap = now - lastPopAt;
-  if (gap > 0.4) popStreak = 1;
-  else popStreak = Math.min(18, popStreak + 1);
+  popStreak = nextComboStreak(popStreak, gap);
   lastPopAt = now;
   if (popStreak >= 3) {
     comboLeft = 0.7;
@@ -2407,7 +2713,7 @@ function playPop(tier) {
     const spec = BLOOP[idx];
     if (!reserveVoice(t + spec.dur + 0.05)) return false;
     popQueueTime = t + 0.028;
-    const pitch = 0.9 + Math.random() * 0.2 + Math.min(0.28, popStreak * 0.018);
+    const pitch = (0.9 + Math.random() * 0.2 + Math.min(0.28, popStreak * 0.018)) * comboHarmonicPitch(popStreak);
     const vol = audibleVol(popVol);
     if (!puffNoise[idx]) puffNoise[idx] = noiseBuffer(spec.puff, 1.2);
     const osc = audioCtx.createOscillator();
@@ -2436,11 +2742,47 @@ function playPop(tier) {
     releaseOnEnd(src, [lp, nGain]);
     src.start(startAt);
     src.stop(startAt + spec.puff + 0.02);
+    if (popStreak >= 3) {
+      const harm = audioCtx.createOscillator();
+      const hGain = audioCtx.createGain();
+      harm.type = 'sine';
+      harm.frequency.setValueAtTime(Math.max(1, spec.f0 * pitch * 1.5), startAt);
+      safeExp(harm.frequency, spec.f1 * pitch * 1.48, t + spec.dur);
+      rampGain(hGain.gain, t, spec.peak * vol * 0.22, 0.008, spec.dur);
+      harm.connect(hGain);
+      hGain.connect(masterBus);
+      releaseOnEnd(harm, [hGain]);
+      harm.start(startAt);
+      harm.stop(startAt + spec.dur + 0.02);
+    }
     return true;
   } catch (err) {
     noteAudioError(err);
     return false;
   }
+}
+function playPowerChime(kind) {
+  try {
+    if (!audioReady()) return;
+    const now = audioCtx.currentTime;
+    if (!reserveVoice(now + 0.36)) return;
+    const notes = kind === POWER.CRYO ? [784, 1174] : kind === POWER.PIERCE ? [659, 988] : [523, 784, 1046];
+    for (let i = 0; i < notes.length; i++) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const t = now + i * 0.05;
+      osc.type = kind === POWER.CRYO ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], futureTime(t, 0));
+      safeExp(osc.frequency, notes[i] * (kind === POWER.CRYO ? 1.04 : 1.01), t + 0.16);
+      rampGain(gain.gain, t, kind === POWER.CRYO ? 0.16 * audibleVol(chimeVol) : 0.18, 0.01, 0.18);
+      osc.connect(gain);
+      gain.connect(masterBus);
+      const startAt = futureTime(t, 0);
+      releaseOnEnd(osc, [gain]);
+      osc.start(startAt);
+      osc.stop(startAt + 0.2);
+    }
+  } catch (err) { noteAudioError(err); }
 }
 function playLevelChime(up) {
   try {
@@ -2999,6 +3341,8 @@ const N = CFG.maxBullets;
 const bx = new Float32Array(N), bz = new Float32Array(N), bAge = new Float32Array(N);
 const bPassed = new Uint8Array(N);   // bit flags: gate 0 passed
 const bLvl = new Uint8Array(N);
+const bPierce = new Uint8Array(N);
+const bLastHit = new Int16Array(N);
 let count = 0;                       // live bullets are indices [0, count)
 const bulletMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.08, 0.4),
   new THREE.MeshBasicMaterial({ color: 0xffffff }), N);
@@ -3012,18 +3356,23 @@ function spawn(x, z, age, passed, level) {
   if (count >= N) return; // pool exhausted: drop (never allocate)
   bx[count] = x; bz[count] = z; bAge[count] = age; bPassed[count] = passed;
   bLvl[count] = level || 1;
+  bPierce[count] = piercePasses(powerState);
+  bLastHit[count] = -1;
   count++;
 }
 function kill(i) { // swap-remove
   count--;
   bx[i] = bx[count]; bz[i] = bz[count]; bAge[i] = bAge[count]; bPassed[i] = bPassed[count];
   bLvl[i] = bLvl[count];
+  bPierce[i] = bPierce[count];
+  bLastHit[i] = bLastHit[count];
 }
 applyM2();
 
 // ---------- Input: relative drag ----------
 let x = 0, targetX = 0;
 let activeId = null, anchorPx = 0, anchorTarget = 0;
+let pointerDownX = 0, pointerDownY = 0, pointerDragged = false;
 const hint = document.getElementById('hint');
 let touchSmooth = false;          // optional pointer-x average; default OFF
 const moveSamples = [];
@@ -3035,6 +3384,7 @@ canvas.addEventListener('pointerdown', (e) => {
   try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   moveSamples.length = 0;
   anchorPx = e.clientX; anchorTarget = targetX;
+  pointerDownX = e.clientX; pointerDownY = e.clientY; pointerDragged = false;
   hint.style.opacity = '0';
 }, { passive: false });
 function smoothedPointerX(e) {
@@ -3050,6 +3400,7 @@ canvas.addEventListener('pointermove', (e) => {
   e.preventDefault();
   const w = window.innerWidth || 1;
   const px = smoothedPointerX(e);
+  if (Math.abs(e.clientX - pointerDownX) > 10 || Math.abs(e.clientY - pointerDownY) > 10) pointerDragged = true;
   // use coalesced events' latest position (same result, finest-grained)
   const t = anchorTarget + ((px - anchorPx) / w) * CFG.sensitivity;
   if (t > CFG.clampX || t < -CFG.clampX) {
@@ -3058,7 +3409,15 @@ canvas.addEventListener('pointermove', (e) => {
     if (touchSmooth) { moveSamples.length = 0; moveSamples.push(e.clientX); }
   } else targetX = t;
 }, { passive: false });
-function endPointer(e) { if (e.pointerId === activeId) activeId = null; }
+function endPointer(e) {
+  if (e.pointerId !== activeId) return;
+  if (!pointerDragged && started && !paused && !gameOver) {
+    if (!tapCollectPickup(e.clientX, e.clientY) && laneMode) {
+      targetX = laneCenter(screenXToLane(e.clientX, window.innerWidth || 1));
+    }
+  }
+  activeId = null;
+}
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('lostpointercapture', endPointer);
@@ -3555,6 +3914,7 @@ document.getElementById('reset-hits').addEventListener('click', (e) => {
 // ---------- Resize ----------
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
+  renderer.setPixelRatio(canvasPixelRatio(window.devicePixelRatio || 1));
   renderer.setSize(w, h, false);
   fitCamera(w, h);
 }
@@ -3643,6 +4003,10 @@ function frame(now) {
     return;
   }
   if (dt > 0.1) dt = 0.1; // tab switch / hitch guard
+  if (hitStop > 0) {
+    hitStop = Math.max(0, hitStop - dt);
+    dt *= 0.16;
+  }
   time += dt;
 
   // Steering
@@ -3673,7 +4037,7 @@ function frame(now) {
 
   // Auto-fire (accumulator keeps exact 8/s regardless of frame rate)
   fireAcc += dt;
-  const interval = 1 / CFG.fireRate;
+  const interval = 1 / (CFG.fireRate * fireRateMul(powerState));
   const firing = started && !(v09On && gameOver);
   if (firing) {
     while (fireAcc >= interval) {
@@ -3703,7 +4067,9 @@ function frame(now) {
         for (let li = 0; li < liveEnemyN; li++) {
           const en = enemies[liveEnemyI[li]];
           if (!en.active || en.pop > 0) continue;
+          if (liveEnemyI[li] === bLastHit[i]) continue;
           if (!boltHitsEnemy(px, z0, z1, en)) continue;
+          bLastHit[i] = liveEnemyI[li];
           en.hp -= dmg;
           lastBoltDmg = dmg;
           if (en.hp <= 0) {
@@ -3715,6 +4081,10 @@ function frame(now) {
             en.flash = 0.07;
             en.pulse = 0.07;
             if (en.boss) playBossHit();
+          }
+          if (bPierce[i] > 0) {
+            bPierce[i]--;
+            continue;
           }
           bAge[i] = CFG.bulletLife;
           break;
@@ -3820,6 +4190,7 @@ function frame(now) {
   bulletMesh.count = count;
   bulletMesh.instanceMatrix.needsUpdate = true;
   if (bulletMesh.instanceColor) bulletMesh.instanceColor.needsUpdate = true;
+  syncMuzzleTrails();
 
   layoutCannons();
   if (shake > 0) shake = Math.max(0, shake - dt);
@@ -3851,7 +4222,13 @@ function frame(now) {
 requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
 window.__boop = {
   state() {
-    return { cannonLevel, shooters, startLevel, popped, wave, paused, soundOn, debugOn, bestWave, bestScore, version: VERSION };
+    return {
+      cannonLevel, shooters, startLevel, popped, wave, paused, soundOn, debugOn, bestWave, bestScore,
+      version: VERSION, combo: popStreak, comboMul: comboMultiplier(popStreak),
+      power: powerState.kind, powerLeft: powerState.left, lane: laneFromX(x),
+      pickups: pickups.filter((p) => p.alive).map((p) => ({ kind: p.kind, x: p.x, z: p.z })),
+      dpr: renderer.getPixelRatio(),
+    };
   },
   setSquad(level, count) {
     cannonLevel = Math.max(1, Math.min(3, level | 0));
@@ -3911,5 +4288,28 @@ window.__boop = {
       }
     }
     return null;
+  },
+  spawnPower(kind, px, pz) {
+    return !!spawnPickup(kind || POWER.OVERDRIVE, px == null ? x : px, pz == null ? 6 : pz);
+  },
+  activatePower(kind) {
+    activatePower(powerState, kind || POWER.OVERDRIVE);
+    paintPowerPill();
+    return { kind: powerState.kind, left: powerState.left };
+  },
+  collectPower() {
+    for (let i = 0; i < pickups.length; i++) if (pickups[i].alive) return collectPickup(pickups[i]);
+    return false;
+  },
+  tickPower(dt) {
+    tickPower(powerState, dt == null ? 0.016 : dt);
+    paintPowerPill();
+    return { kind: powerState.kind, left: powerState.left };
+  },
+  setLane(n) {
+    targetX = laneCenter(n);
+    x = targetX;
+    syncLaneHighlight();
+    return laneFromX(x);
   },
 };

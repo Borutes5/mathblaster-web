@@ -30,7 +30,7 @@ function memStore(init = {}) {
   };
 }
 
-assert.equal(VERSION, 'v0.29');
+assert.equal(VERSION, 'v0.30');
 assert.deepEqual(LEVEL_DMG, [1, 2, 4]);
 assert.equal(boltDamage(1), 1);
 assert.equal(boltDamage(2), 2);

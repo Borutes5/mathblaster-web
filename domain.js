@@ -1,5 +1,5 @@
-// BoopBoom v0.29 domain rules. No DOM / Three.js — safe to import from Node tests.
-export const VERSION = 'v0.29';
+// BoopBoom v0.30 domain rules. No DOM / Three.js — safe to import from Node tests.
+export const VERSION = 'v0.30';
 export const BEST_WAVE_KEY = 'mathblaster-best-wave';
 export const BEST_SCORE_KEY = 'mathblaster-best-score';
 export const LEVEL_DMG = [1, 2, 4];
@@ -271,4 +271,176 @@ export function noteBest(storage, wave, score, prev) {
     try { if (storage) storage.setItem(BEST_SCORE_KEY, String(bestScore)); } catch (_) {}
   }
   return { bestWave, bestScore };
+}
+
+export const POWER = {
+  OVERDRIVE: 'overdrive',
+  PIERCE: 'pierce',
+  CRYO: 'cryo',
+};
+
+export const POWER_DURATION = {
+  overdrive: 6,
+  pierce: 5,
+  cryo: 4,
+};
+
+export const POWER_LABEL = {
+  overdrive: 'OVERDRIVE',
+  pierce: 'PIERCE',
+  cryo: 'CRYO',
+};
+
+export const OVERDRIVE_RATE = 1.85;
+export const PIERCE_PASSES = 2;
+export const CRYO_SPEED = 0.42;
+export const COMBO_WINDOW = 0.4;
+export const COMBO_CAP = 18;
+export const PICKUP_RADIUS = 1.55;
+export const PICKUP_COLLECT_Z = 2.35;
+export const PICKUP_TAP_PX = 56;
+export const LANE_COUNT = 3;
+export const LANE_CENTERS = [-2.4, 0, 2.4];
+export const LANE_SPLIT = 1.33;
+
+export function isPowerKind(kind) {
+  return kind === POWER.OVERDRIVE || kind === POWER.PIERCE || kind === POWER.CRYO;
+}
+
+export function makePowerState() {
+  return { kind: null, left: 0 };
+}
+
+export function activatePower(state, kind) {
+  const next = state || makePowerState();
+  if (!isPowerKind(kind)) return next;
+  next.kind = kind;
+  next.left = POWER_DURATION[kind];
+  return next;
+}
+
+export function tickPower(state, dt) {
+  if (!state || !state.kind) return state || makePowerState();
+  state.left = Math.max(0, (state.left || 0) - Math.max(0, dt || 0));
+  if (state.left <= 0) {
+    state.kind = null;
+    state.left = 0;
+  }
+  return state;
+}
+
+export function powerIsActive(state, kind) {
+  return !!(state && state.kind && state.left > 0 && (!kind || state.kind === kind));
+}
+
+export function fireRateMul(state) {
+  return powerIsActive(state, POWER.OVERDRIVE) ? OVERDRIVE_RATE : 1;
+}
+
+export function balloonChillMul(state) {
+  return powerIsActive(state, POWER.CRYO) ? CRYO_SPEED : 1;
+}
+
+export function piercePasses(state) {
+  return powerIsActive(state, POWER.PIERCE) ? PIERCE_PASSES : 0;
+}
+
+export function powerHudText(state) {
+  if (!powerIsActive(state)) return '';
+  return POWER_LABEL[state.kind] + ' ' + state.left.toFixed(1) + 's';
+}
+
+export function comboMultiplier(streak) {
+  const s = streak | 0;
+  if (s >= 10) return 4;
+  if (s >= 6) return 3;
+  if (s >= 3) return 2;
+  return 1;
+}
+
+export function nextComboStreak(prev, gapSec) {
+  const p = Math.max(0, prev | 0);
+  if (!(gapSec <= COMBO_WINDOW) || p <= 0) return 1;
+  return Math.min(COMBO_CAP, p + 1);
+}
+
+export function comboScoreGain(base, streak) {
+  return Math.max(0, base | 0) * comboMultiplier(streak);
+}
+
+export function comboHarmonicPitch(streak) {
+  return 1 + Math.min(0.42, Math.max(0, (streak | 0) - 1) * 0.035);
+}
+
+export function armoredPowerDrop(u) {
+  const n = Number(u);
+  if (!(n >= 0) || n >= 0.42) return null;
+  if (n < 0.14) return POWER.OVERDRIVE;
+  if (n < 0.28) return POWER.PIERCE;
+  return POWER.CRYO;
+}
+
+export function bossPowerDrop(u) {
+  const n = Number(u);
+  if (!(n >= 0) || n >= 1) return POWER.PIERCE;
+  if (n < 0.34) return POWER.OVERDRIVE;
+  if (n < 0.67) return POWER.PIERCE;
+  return POWER.CRYO;
+}
+
+export function comboMilestoneDrop(prevStreak, nextStreak) {
+  const a = prevStreak | 0;
+  const b = nextStreak | 0;
+  if (a < 5 && b >= 5) return POWER.OVERDRIVE;
+  if (a < 10 && b >= 10) return POWER.PIERCE;
+  if (a < 15 && b >= 15) return POWER.CRYO;
+  return null;
+}
+
+export function choosePowerDrop(arch, prevStreak, nextStreak, u) {
+  const milestone = comboMilestoneDrop(prevStreak, nextStreak);
+  if (milestone) return milestone;
+  if (arch === ARCH.BOSS) return bossPowerDrop(u);
+  if (arch === ARCH.ARMORED) return armoredPowerDrop(u);
+  return null;
+}
+
+export function pickupCollects(cannonX, pickupX, pickupZ, radius = PICKUP_RADIUS) {
+  if (!(pickupZ <= PICKUP_COLLECT_Z)) return false;
+  const dx = (cannonX || 0) - (pickupX || 0);
+  const r = radius > 0 ? radius : PICKUP_RADIUS;
+  return dx * dx <= r * r;
+}
+
+export function pickupTapHits(tapX, tapY, pickupScreenX, pickupScreenY, radiusPx = PICKUP_TAP_PX) {
+  const dx = (tapX || 0) - (pickupScreenX || 0);
+  const dy = (tapY || 0) - (pickupScreenY || 0);
+  const r = radiusPx > 0 ? radiusPx : PICKUP_TAP_PX;
+  return dx * dx + dy * dy <= r * r;
+}
+
+export function laneFromX(x) {
+  const n = Number(x) || 0;
+  if (n < -LANE_SPLIT) return 0;
+  if (n > LANE_SPLIT) return 2;
+  return 1;
+}
+
+export function laneCenter(lane) {
+  const i = Math.max(0, Math.min(LANE_COUNT - 1, lane | 0));
+  return LANE_CENTERS[i];
+}
+
+export function screenXToLane(clientX, width) {
+  const w = width > 0 ? width : 1;
+  const t = Math.max(0, Math.min(1, (clientX || 0) / w));
+  if (t < 1 / 3) return 0;
+  if (t > 2 / 3) return 2;
+  return 1;
+}
+
+export function canvasPixelRatio(dpr) {
+  const n = Number(dpr);
+  if (!(n > 0)) return 1;
+  return Math.min(3, n);
 }
